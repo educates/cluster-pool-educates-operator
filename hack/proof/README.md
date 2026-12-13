@@ -21,7 +21,7 @@ built and pushed. Certificates and keys go into `.certs/`, measurements into
 | `bind-session.sh <pod> --next <environment>` | Waits for the environment's next session and binds it at once |
 | `start-session.sh <portal> <workshop>` | Requests a session from the portal's REST API as a Site does, and times it to a usable terminal, then to the lab's setup marker and, where the lab has one, the `kagent` ingress; starts `keep-session.sh` once the session is activated, and stops when the lab's setup ends without its marker |
 | `keep-session.sh <session> <host>` | Polls the session's gateway as an open dashboard does, every 15 s, so that the portal doesn't end a session a script drives as orphaned; stops when the session is gone |
-| `run-instructions.sh <workshop dir> <session>` | Runs the workshop's `terminal:execute` commands in the session, in order, in one shell, timing each |
+| `run-instructions.sh <workshop dir> <session>` | Runs the workshop's instructions in the session, in order, timing each action: `terminal:execute` in one shell, or in the background for a second terminal; `terminal:interrupt`; `editor:replace-matching-text`; and, with `CHAT_AGENT=<agent>`, each `workshop:copy` on a page that opens the kagent UI, sent to that agent's chat with the kagent CLI |
 | `end-session.sh <portal> <session>` | Ends the session through the portal's REST API, as a Site does, stops its `keep-session.sh`, and waits until it is gone |
 | `sample.sh <pod> [<namespace>/<session>]` | Samples the pod's CPU, memory and storage as the kubelet reports them, beside Docker's view inside, until stopped |
 
@@ -45,6 +45,10 @@ cd hack/proof
 
 # B02's instructions, unchanged, in that session.
 ./run-instructions.sh ~/Sites/solo-io-site-cluster-pool/courses/kagent/workshops/lab-b02-agent-mcp-tools-cp <session>
+
+# A lab whose Learner chats in the kagent UI, such as A03, names the agent
+# its instructions select.
+CHAT_AGENT=app-deployer ./run-instructions.sh ~/Sites/solo-io-site-cluster-pool/courses/kagent/workshops/lab-a03-agent-skills-cp <session>
 
 # End the session, then delete its cluster pod.
 ./end-session.sh solo-io-cp <session>
