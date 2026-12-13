@@ -1,0 +1,34 @@
+# Images imported into the kind node's containerd once the cluster exists,
+# one reference per line, so that the kubelet finds them present. build.sh
+# pulls each for the host's platform and saves them into node-images.tar.
+# A reference pinned by digest is also named by its digest in the node, as
+# the kubelet looks it up.
+#
+# Not here: ghcr.io/kagent-dev/kagent/golang-adk, every Agent's harness,
+# which Substrate's atelet pulls into a cache of its own, not containerd.
+
+# kagent 1.0.2, from its chart's defaults with the values kagent install
+# passes.
+ghcr.io/kagent-dev/kagent/controller:1.0.2
+ghcr.io/kagent-dev/kagent/ui:1.0.2
+ghcr.io/kagent-dev/kagent/tools:0.3.0
+docker.io/library/postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+
+# Agent Substrate 1.0.0: its control plane, node agent, pod certificate
+# controller and the WorkerPool kagent creates.
+ghcr.io/kagent-dev/substrate/ateapi:v1.0.0
+ghcr.io/kagent-dev/substrate/atecontroller:v1.0.0
+ghcr.io/kagent-dev/substrate/ate-idp-server:v1.0.0
+ghcr.io/kagent-dev/substrate/kubernetes-secrets:v1.0.0
+ghcr.io/kagent-dev/substrate/objectstore-plugin:v1.0.0
+ghcr.io/kagent-dev/substrate/atelet:v1.0.0
+ghcr.io/kagent-dev/substrate/podcertcontroller:v1.0.0
+ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
+cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b
+docker.io/rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b
+docker.io/amazon/aws-cli:2.38.5@sha256:c8156a0e74e13929a42d7e60f0d4e14e7d28d980cd21822505d4bff80e5460c1
+
+# kmcp 0.4.0, which B01 and B02 install, and the transport adapter its
+# stdio MCP servers run beside them.
+ghcr.io/kagent-dev/kmcp/controller:0.4.0
+ghcr.io/agentgateway/agentgateway:0.9.0-musl

@@ -1,0 +1,3 @@
+# The preloaded images build.sh saves.
+/preload/*.tar
+/preload/*.tar.partial
