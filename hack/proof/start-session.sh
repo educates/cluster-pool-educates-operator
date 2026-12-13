@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+
+# Requests a session of a workshop from a training portal's REST API, as a
+# Site does for a Learner, and times it from the request to a usable
+# terminal: the Secret its cluster pod gives it, its workshop pod, its
+# address answering through the ingress, its dashboard and terminal loading
+# once activated, and kubectl and docker working in its workshop container.
+# Then it waits for the lab's own setup to write the marker its first page
+# waits for. The timeline goes into .results/<session>/; the activation
+# token goes nowhere.
+#
+#   start-session.sh <portal> <workshop>
+#
+# Run bind-session.sh --next first, so that a cluster pod is bound to the
+# session as soon as it appears.
+
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+
+[ $# = 2 ] || die "Usage: start-session.sh <portal> <workshop>"
+portal=$1
+workshop=$2
+
+credentials=$(kc get secret training-portal-robot-credentials --namespace "$portal-ui" --output json)
+field() {
+    jq -r --arg key "$1" '.data[$key] | @base64d' <<< "$credentials"
+}
+portal_url=$(kc get trainingportal "$portal" --output jsonpath='{.status.educates.url}')
+environment=$(kc get workshopenvironments --selector "training.educates.dev/portal.name=$portal" --output json \
+    | jq -r --arg workshop "$workshop" '.items[] | select(.spec.workshop.name == $workshop) | .metadata.name')
+[ -n "$environment" ] || die "The portal $portal has no environment of $workshop."
+
+# Credentials go to curl on its standard input, never on a command line.
+token=$(printf 'user = "%s:%s"\ndata = "grant_type=password"\ndata-urlencode = "username=%s"\ndata-urlencode = "password=%s"\n' \
+        "$(field client-id)" "$(field client-secret)" "$(field username)" "$(field password)" \
+    | curl -sk --fail --config - "$portal_url/oauth2/token/" | jq -r .access_token)
+
+t_request=$(now)
+response=$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
+    | curl -sk --fail --config - \
+        "$portal_url/workshops/environment/$environment/request/?index_url=$portal_url/&timeout=900")
+t_response=$(now)
+session=$(jq -r .name <<< "$response")
+activation=$(jq -r .url <<< "$response")
+out=$RESULTS_ROOT/$session
+mkdir -p "$out"
+log "Requested the session $session of $environment."
+
+host=$(kc get workshopsession "$session" --output jsonpath='{.status.educates.url}' | sed -E 's#^https?://##')
+if [ -z "$host" ]; then
+    host=$session.$(sed -E 's#^https?://[^.]*\.##' <<< "$portal_url")
+fi
+
+# The session's address answers once its gateway runs; until then the
+# ingress answers 502, 503 or nothing.
+t_secret= t_gateway=
+while [ -z "$t_gateway" ]; do
+    if [ -z "$t_secret" ] && kc get secret "$session-cluster" --namespace "$environment" > /dev/null 2>&1; then
+        t_secret=$(now)
+        log "Its Secret $session-cluster is there."
+    fi
+    code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 2 "https://$host/" || :)
+    case "$code" in
+        000|502|503|504) sleep 0.25 ;;
+        *) t_gateway=$(now); log "Its address answers $code." ;;
+    esac
+done
+
+# As a Learner's browser: the activation signs the session's user in to the
+# portal, and the session's gateway then signs it in through the portal.
+jar=$(mktemp)
+curl -sk -L -c "$jar" -b "$jar" -o /dev/null "$portal_url$activation"
+dashboard=$(curl -sk -L -c "$jar" -b "$jar" -o /dev/null -w '%{http_code} %{url_effective}' "https://$host/")
+t_dashboard=$(now)
+terminal=$(curl -sk -L -c "$jar" -b "$jar" -o /dev/null -w '%{http_code}' "https://$host/terminal/session/1")
+t_terminal=$(now)
+log "Its dashboard answers ${dashboard%% *} at ${dashboard#* }, its terminal page $terminal."
+
+in_session() {
+    kc exec --namespace "$environment" "deployment/$session" --container workshop -- bash -lc "$1"
+}
+in_session 'kubectl get nodes --output name && docker version --format "Docker {{.Server.Version}}"' \
+    | sed 's/^/  /'
+t_tools=$(now)
+
+log "Waiting for the lab's setup to write its marker."
+until in_session 'test -f ~/.local/share/workshop/cluster-ready' 2> /dev/null; do
+    sleep 2
+done
+t_marker=$(now)
+in_session 'cat /tmp/prepare-cluster.log' > "$out/prepare-cluster.log" 2>&1 || :
+
+# The session's kagent ingress, which kagent-ui.sh's port-forward through
+# the kind cluster's API server serves once the marker is there.
+t_kagent= kagent=
+for attempt in $(seq 60); do
+    kagent=$(curl -sk -L -c "$jar" -b "$jar" -o "$out/kagent-ui.html" -w '%{http_code}' "https://kagent-$host/" || :)
+    if [ "$kagent" = 200 ]; then
+        t_kagent=$(now)
+        break
+    fi
+    sleep 1
+done
+rm -f "$jar"
+log "Its kagent ingress answers $kagent: $(grep -o '<title>[^<]*</title>' "$out/kagent-ui.html" | head -n 1)."
+kc get pods --namespace "$environment" --selector "training.educates.dev/session.name=$session" \
+    --output json > "$out/workshop-pod.json"
+kc get workshopsession "$session" --output json > "$out/workshopsession.json"
+
+since() {
+    awk -v a="$t_request" -v b="$1" 'BEGIN { if (b == "") print "-"; else printf "%6.1f s\n", b - a }'
+}
+{
+    echo "Session $session of $environment, its cluster pod $(cat "$out/cluster-pod" 2> /dev/null || echo unknown)."
+    echo "From the request, by the clock of this machine:"
+    echo "  portal answered the request          $(since "$t_response")"
+    [ -f "$out/session-seen" ] && echo "  binder saw the WorkshopSession        $(since "$(cat "$out/session-seen")")"
+    echo "  Secret <session>-cluster there        $(since "$t_secret")"
+    echo "  session address answers               $(since "$t_gateway")"
+    echo "  dashboard loads, after activation     $(since "$t_dashboard")"
+    echo "  terminal page loads                   $(since "$t_terminal")"
+    echo "  kubectl and docker work in it         $(since "$t_tools")"
+    echo "  lab setup's marker written            $(since "$t_marker")"
+    echo "  kagent ingress serves the kagent UI   $(since "$t_kagent")"
+    echo "The workshop pod, by the API server's clock:"
+    jq -r '.items[0] | "  created \(.metadata.creationTimestamp), scheduled \(.status.conditions[] | select(.type == "PodScheduled") | .lastTransitionTime), workshop container started \(.status.containerStatuses[] | select(.name == "workshop") | .state.running.startedAt)"' "$out/workshop-pod.json"
+    jq -r '"  WorkshopSession created \(.metadata.creationTimestamp)"' "$out/workshopsession.json"
+    printf '  request sent at %s\n' "$(jq -nr --argjson t "$t_request" '$t | floor | todate')"
+} | tee "$out/timeline.txt"

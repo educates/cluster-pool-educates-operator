@@ -1,0 +1,51 @@
+# The by-hand proof
+
+Scripts that do by hand, on the Educates local cluster, what the operator
+will do: make a kagent cluster pod, bind a session to it, and measure both.
+They run B02 of the kagent labs from a copy of the Solo.io Site folder whose
+Workshops claim a cluster pod rather than run Docker of their own.
+
+They need bash 5 (Homebrew's on macOS), `kubectl` with the context
+`kind-educates`, `jq`, `yq`, `curl` and OpenSSL 3, and the image of
+[`images/kagent-cluster-pod/`](../../images/kagent-cluster-pod/README.md)
+built and pushed. Certificates and keys go into `.certs/`, measurements into
+`.results/`; Git ignores both.
+
+| Script | What it does |
+| --- | --- |
+| `mint-certs.sh <pod>` | Mints a cluster pod's two CAs, Docker's server certificate naming its Service, and the Docker and cluster-admin client certificates |
+| `cluster-pod.sh create <pod>` | Makes the cluster pods' namespace, `cluster-pool-proof`, privileged for Pod Security, where missing; copies the LLM gateway's workshop key into it; mints the certificates; creates the pod's two Secrets, its NetworkPolicy, admitting nothing, the pod and its Service, all but the pod owned by the pod |
+| `cluster-pod.sh wait <pod>` | Waits until the pod is ready and writes its timeline, split by the image's phases |
+| `cluster-pod.sh delete <pod>` | Deletes the pod, and with it what it owns |
+| `bind-session.sh <pod> <session>` | Writes the session's Secret, `<session>-cluster`, into its workshop namespace, owned by its WorkshopSession, and admits its workshop pod alone in the pod's NetworkPolicy |
+| `bind-session.sh <pod> --next <environment>` | Waits for the environment's next session and binds it at once |
+| `start-session.sh <portal> <workshop>` | Requests a session from the portal's REST API as a Site does, and times it to a usable terminal, then to the lab's setup marker and the `kagent` ingress |
+| `run-instructions.sh <workshop dir> <session>` | Runs the workshop's `terminal:execute` commands in the session, in order, in one shell, timing each |
+| `sample.sh <pod> [<namespace>/<session>]` | Samples the pod's CPU, memory and storage as the kubelet reports them, beside Docker's view inside, until stopped |
+
+## Run it
+
+```sh
+cd hack/proof
+
+# A fresh cluster pod, sampled from its start.
+./cluster-pod.sh create kagent-proof-01
+./sample.sh kagent-proof-01 &
+./cluster-pod.sh wait kagent-proof-01
+
+# The Site copy, at ~/Sites/solo-io-site-cluster-pool, once:
+#   make cluster images render theme workshops site
+# Its B02 environment is solo-io-cp-w01.
+
+# Bind the next session to the pod, then request one.
+./bind-session.sh kagent-proof-01 --next solo-io-cp-w01 &
+./start-session.sh solo-io-cp lab-b02-agent-mcp-tools-cp
+
+# B02's instructions, unchanged, in that session.
+./run-instructions.sh ~/Sites/solo-io-site-cluster-pool/courses/kagent/workshops/lab-b02-agent-mcp-tools-cp <session>
+```
+
+One cluster pod serves one session. For another session, create another
+cluster pod, and delete the old one once its session is gone. Ending a
+session deletes its Secret, which its WorkshopSession owns, but not its
+cluster pod.
