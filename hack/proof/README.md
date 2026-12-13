@@ -19,8 +19,10 @@ built and pushed. Certificates and keys go into `.certs/`, measurements into
 | `cluster-pod.sh delete <pod>` | Deletes the pod, and with it what it owns |
 | `bind-session.sh <pod> <session>` | Writes the session's Secret, `<session>-cluster`, into its workshop namespace, owned by its WorkshopSession, and admits its workshop pod alone in the pod's NetworkPolicy |
 | `bind-session.sh <pod> --next <environment>` | Waits for the environment's next session and binds it at once |
-| `start-session.sh <portal> <workshop>` | Requests a session from the portal's REST API as a Site does, and times it to a usable terminal, then to the lab's setup marker and the `kagent` ingress |
+| `start-session.sh <portal> <workshop>` | Requests a session from the portal's REST API as a Site does, and times it to a usable terminal, then to the lab's setup marker and, where the lab has one, the `kagent` ingress; starts `keep-session.sh` once the session is activated, and stops when the lab's setup ends without its marker |
+| `keep-session.sh <session> <host>` | Polls the session's gateway as an open dashboard does, every 15 s, so that the portal doesn't end a session a script drives as orphaned; stops when the session is gone |
 | `run-instructions.sh <workshop dir> <session>` | Runs the workshop's `terminal:execute` commands in the session, in order, in one shell, timing each |
+| `end-session.sh <portal> <session>` | Ends the session through the portal's REST API, as a Site does, stops its `keep-session.sh`, and waits until it is gone |
 | `sample.sh <pod> [<namespace>/<session>]` | Samples the pod's CPU, memory and storage as the kubelet reports them, beside Docker's view inside, until stopped |
 
 ## Run it
@@ -43,9 +45,22 @@ cd hack/proof
 
 # B02's instructions, unchanged, in that session.
 ./run-instructions.sh ~/Sites/solo-io-site-cluster-pool/courses/kagent/workshops/lab-b02-agent-mcp-tools-cp <session>
+
+# End the session, then delete its cluster pod.
+./end-session.sh solo-io-cp <session>
+./cluster-pod.sh delete kagent-proof-01
 ```
 
 One cluster pod serves one session. For another session, create another
 cluster pod, and delete the old one once its session is gone. Ending a
 session deletes its Secret, which its WorkshopSession owns, but not its
 cluster pod.
+
+The Site copy's portal creates an environment for each workshop it adds,
+with 13 Kyverno policies of its own. Educates fails an environment for good
+when Kyverno doesn't configure them within 120 s, or its webhooks keep
+timing out: it happened to five labs added at once, and to C01 alone while
+Kyverno's admission controller was failing its probes. Add the labs to
+`WORKSHOPS` and the catalog one at a time. To recover a failed one, take it
+out of both and apply the portal, wait until its environment is gone, and
+add it again.

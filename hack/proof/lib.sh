@@ -48,3 +48,25 @@ die() {
 service_dns_name() {
     printf '%s.%s.svc.cluster.local\n' "$1" "$NAMESPACE"
 }
+
+# A training portal's address.
+portal_url() {
+    kc get trainingportal "$1" --output jsonpath='{.status.educates.url}'
+}
+
+# An access token for a training portal's robot account, as a Site holds one.
+# The credentials go to curl on its standard input, never on a command line.
+portal_token() {
+    kc get secret training-portal-robot-credentials --namespace "$1-ui" --output json \
+        | jq -r '.data | map_values(@base64d)
+            | "user = \"\(.["client-id"]):\(.["client-secret"])\"",
+              "data = \"grant_type=password\"",
+              "data-urlencode = \"username=\(.username)\"",
+              "data-urlencode = \"password=\(.password)\""' \
+        | curl -sk --fail --config - "$(portal_url "$1")/oauth2/token/" | jq -r .access_token
+}
+
+# Sends a GET with a bearer token, the token on curl's standard input.
+portal_get() {
+    printf 'header = "Authorization: Bearer %s"\n' "$1" | curl -sk --fail --config - "$2"
+}

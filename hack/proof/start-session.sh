@@ -6,8 +6,9 @@
 # address answering through the ingress, its dashboard and terminal loading
 # once activated, and kubectl and docker working in its workshop container.
 # Then it waits for the lab's own setup to write the marker its first page
-# waits for. The timeline goes into .results/<session>/; the activation
-# token goes nowhere.
+# waits for. Once the session is activated, keep-session.sh polls it as an
+# open dashboard does, until end-session.sh ends it. The timeline goes into
+# .results/<session>/; the activation token goes nowhere.
 #
 #   start-session.sh <portal> <workshop>
 #
@@ -21,24 +22,16 @@ set -euo pipefail
 portal=$1
 workshop=$2
 
-credentials=$(kc get secret training-portal-robot-credentials --namespace "$portal-ui" --output json)
-field() {
-    jq -r --arg key "$1" '.data[$key] | @base64d' <<< "$credentials"
-}
-portal_url=$(kc get trainingportal "$portal" --output jsonpath='{.status.educates.url}')
+portal_url=$(portal_url "$portal")
 environment=$(kc get workshopenvironments --selector "training.educates.dev/portal.name=$portal" --output json \
-    | jq -r --arg workshop "$workshop" '.items[] | select(.spec.workshop.name == $workshop) | .metadata.name')
-[ -n "$environment" ] || die "The portal $portal has no environment of $workshop."
+    | jq -r --arg workshop "$workshop" '.items[] | select(.spec.workshop.name == $workshop and .status.educates.phase == "Running") | .metadata.name')
+[ -n "$environment" ] || die "The portal $portal has no running environment of $workshop."
 
-# Credentials go to curl on its standard input, never on a command line.
-token=$(printf 'user = "%s:%s"\ndata = "grant_type=password"\ndata-urlencode = "username=%s"\ndata-urlencode = "password=%s"\n' \
-        "$(field client-id)" "$(field client-secret)" "$(field username)" "$(field password)" \
-    | curl -sk --fail --config - "$portal_url/oauth2/token/" | jq -r .access_token)
+token=$(portal_token "$portal")
 
 t_request=$(now)
-response=$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
-    | curl -sk --fail --config - \
-        "$portal_url/workshops/environment/$environment/request/?index_url=$portal_url/&timeout=900")
+response=$(portal_get "$token" \
+    "$portal_url/workshops/environment/$environment/request/?index_url=$portal_url/&timeout=900")
 t_response=$(now)
 session=$(jq -r .name <<< "$response")
 activation=$(jq -r .url <<< "$response")
@@ -76,6 +69,12 @@ terminal=$(curl -sk -L -c "$jar" -b "$jar" -o /dev/null -w '%{http_code}' "https
 t_terminal=$(now)
 log "Its dashboard answers ${dashboard%% *} at ${dashboard#* }, its terminal page $terminal."
 
+# A Learner's open dashboard polls the session's gateway, which keeps the
+# portal from ending the session as orphaned; keep-session.sh polls as it
+# does, until end-session.sh ends the session.
+nohup "$PROOF_DIR/keep-session.sh" "$session" "$host" > "$out/keep-session.log" 2>&1 &
+echo $! > "$out/keep-session.pid"
+
 in_session() {
     kc exec --namespace "$environment" "deployment/$session" --container workshop -- bash -lc "$1"
 }
@@ -85,24 +84,32 @@ t_tools=$(now)
 
 log "Waiting for the lab's setup to write its marker."
 until in_session 'test -f ~/.local/share/workshop/cluster-ready' 2> /dev/null; do
+    if ! in_session 'pgrep -f prepare-cluster.sh' > /dev/null 2>&1 \
+            && ! in_session 'test -f ~/.local/share/workshop/cluster-ready' 2> /dev/null; then
+        in_session 'cat /tmp/prepare-cluster.log' > "$out/prepare-cluster.log" 2>&1 || :
+        die "The lab's setup ended without writing its marker; its log is in $out/prepare-cluster.log."
+    fi
     sleep 2
 done
 t_marker=$(now)
 in_session 'cat /tmp/prepare-cluster.log' > "$out/prepare-cluster.log" 2>&1 || :
 
-# The session's kagent ingress, which kagent-ui.sh's port-forward through
-# the kind cluster's API server serves once the marker is there.
+# The session's kagent ingress, where the lab has one, which kagent-ui.sh's
+# port-forward through the kind cluster's API server serves once the marker
+# is there.
 t_kagent= kagent=
-for attempt in $(seq 60); do
-    kagent=$(curl -sk -L -c "$jar" -b "$jar" -o "$out/kagent-ui.html" -w '%{http_code}' "https://kagent-$host/" || :)
-    if [ "$kagent" = 200 ]; then
-        t_kagent=$(now)
-        break
-    fi
-    sleep 1
-done
+if kc get workshop "$workshop" --output jsonpath='{.spec.session.ingresses[*].name}' | grep -qw kagent; then
+    for attempt in $(seq 60); do
+        kagent=$(curl -sk -L -c "$jar" -b "$jar" -o "$out/kagent-ui.html" -w '%{http_code}' "https://kagent-$host/" || :)
+        if [ "$kagent" = 200 ]; then
+            t_kagent=$(now)
+            break
+        fi
+        sleep 1
+    done
+    log "Its kagent ingress answers $kagent: $(grep -o '<title>[^<]*</title>' "$out/kagent-ui.html" | head -n 1)."
+fi
 rm -f "$jar"
-log "Its kagent ingress answers $kagent: $(grep -o '<title>[^<]*</title>' "$out/kagent-ui.html" | head -n 1)."
 kc get pods --namespace "$environment" --selector "training.educates.dev/session.name=$session" \
     --output json > "$out/workshop-pod.json"
 kc get workshopsession "$session" --output json > "$out/workshopsession.json"
