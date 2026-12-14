@@ -152,7 +152,6 @@ spec:
                 - Pending
                 - Bound
                 - Ready
-                - Failed
                 type: string
               secretName:
                 description: |-
