@@ -172,6 +172,7 @@ make docker-build docker-push IMG=localhost:5001/cluster-pool/operator:dev
 
 helm install cluster-pool charts/cluster-pool-educates-operator \
   --namespace cluster-pool-system --create-namespace \
+  --set image.repository=localhost:5001/cluster-pool/operator \
   --set image.tag=dev
 ```
 
@@ -215,9 +216,9 @@ kubectl get namespace cluster-pool-pods --show-labels
 
 | Value | Default | What it sets |
 | --- | --- | --- |
-| `image.repository` | `localhost:5001/cluster-pool/operator` | The operator image's repository |
-| `image.tag` | `latest` | The operator image's tag |
-| `image.pullPolicy` | `Always` for `latest`, `IfNotPresent` otherwise | The operator image's pull policy |
+| `image.repository` | `ghcr.io/jorgemoralespou/cluster-pool-educates-operator` | The operator image's repository |
+| `image.tag` | The chart's appVersion | The operator image's tag |
+| `image.pullPolicy` | `Always` for `latest` and `main`, `IfNotPresent` otherwise | The operator image's pull policy |
 | `imagePullSecrets` | `[]` | Secrets for pulling the operator image |
 | `clusterPods.namespace` | `cluster-pool-pods` | The cluster pods' namespace, which the chart creates |
 | `clusterPods.sweepInterval` | `1m` | How often the operator deletes each claimed cluster pod whose cluster claim is gone |

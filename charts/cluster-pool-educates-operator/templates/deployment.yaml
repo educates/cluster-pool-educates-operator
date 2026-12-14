@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: manager
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.repository }}:{{ include "cluster-pool-educates-operator.image.tag" . }}"
           imagePullPolicy: {{ include "cluster-pool-educates-operator.image.pullPolicy" . }}
           args:
             - --leader-elect

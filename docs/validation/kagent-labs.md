@@ -70,6 +70,7 @@ make docker-build docker-push IMG=localhost:5001/cluster-pool/operator:$TAG
 helm install cluster-pool charts/cluster-pool-educates-operator \
   --kube-context "$CONTEXT" \
   --namespace cluster-pool-system --create-namespace \
+  --set image.repository=localhost:5001/cluster-pool/operator \
   --set image.tag=$TAG --wait
 
 kubectl --context "$CONTEXT" get deployment,lease --namespace cluster-pool-system

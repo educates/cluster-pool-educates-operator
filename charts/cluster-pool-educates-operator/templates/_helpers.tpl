@@ -26,13 +26,21 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{/*
-The pull policy: the value when set, else Always for the tag latest, so a
-rebuilt image is picked up, and IfNotPresent for any other tag.
+The operator image's tag: the value when set, else the chart's appVersion.
+*/}}
+{{- define "cluster-pool-educates-operator.image.tag" -}}
+{{- default .Chart.AppVersion .Values.image.tag -}}
+{{- end -}}
+
+{{/*
+The pull policy: the value when set, else Always for a tag that moves, so a
+rebuilt image is picked up: latest, which each release moves, and main,
+which each push to main moves. IfNotPresent for any other tag.
 */}}
 {{- define "cluster-pool-educates-operator.image.pullPolicy" -}}
 {{- if .Values.image.pullPolicy -}}
 {{- .Values.image.pullPolicy -}}
-{{- else if eq .Values.image.tag "latest" -}}
+{{- else if has (include "cluster-pool-educates-operator.image.tag" .) (list "latest" "main") -}}
 Always
 {{- else -}}
 IfNotPresent

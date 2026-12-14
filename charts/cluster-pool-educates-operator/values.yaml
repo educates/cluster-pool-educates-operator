@@ -1,12 +1,13 @@
 image:
-  # -- The operator image's repository, without a tag. Images are built
-  # locally, with `make docker-build docker-push`, and pushed to the local
-  # cluster's registry.
-  repository: localhost:5001/cluster-pool/operator
-  # -- The operator image's tag.
-  tag: latest
-  # -- The pull policy. Empty derives it: Always for the tag latest,
-  # IfNotPresent for any other.
+  # -- The operator image's repository, without a tag: the image GitHub
+  # Actions publish. A local build, pushed to the local cluster's registry
+  # with `make docker-build docker-push`, names its own.
+  repository: ghcr.io/jorgemoralespou/cluster-pool-educates-operator
+  # -- The operator image's tag. Empty means the chart's appVersion, the
+  # release the chart was packaged for.
+  tag: ""
+  # -- The pull policy. Empty derives it: Always for a tag that moves,
+  # latest or main, IfNotPresent for any other.
   pullPolicy: ""
 
 imagePullSecrets: []
