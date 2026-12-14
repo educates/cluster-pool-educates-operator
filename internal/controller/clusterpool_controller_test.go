@@ -5,8 +5,13 @@ import (
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
 )
@@ -85,17 +90,138 @@ var _ = Describe("ClusterPool", func() {
 
 				// Docker's data root, as the image contract has it, is an
 				// emptyDir with the pool's size limit.
-				Expect(container.VolumeMounts).To(ContainElement(SatisfyAll(
-					HaveField("MountPath", "/var/lib/docker"),
-					HaveField("Name", Not(BeEmpty())),
-				)))
 				dockerData := volumeMountedAt(&pod, "/var/lib/docker")
 				Expect(dockerData.EmptyDir).NotTo(BeNil())
 				Expect(dockerData.EmptyDir.SizeLimit.String()).To(Equal("12Gi"))
 			}
 		})
+
+		It("gives each cluster pod what the cluster pod image contract promises", func() {
+			pool := newPool("contract", 1, 1)
+			pool.Spec.Template.Env = []corev1.EnvVar{{Name: "CLUSTER_POD_DOCKER_PORT", Value: "1234"}}
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+
+			pod := eventuallyClusterPods(pool, 1)[0]
+			container := pod.Spec.Containers[0]
+
+			// The contract's variables come after the pool's, so the
+			// contract's values are the ones the image sees.
+			Expect(effectiveEnv(container.Env)).To(Equal(map[string]string{
+				"CLUSTER_POD_SERVICE_DNS_NAME": pod.Name + ".cluster-pool-pods.svc.cluster.local",
+				"CLUSTER_POD_CLUSTER_NAME":     "session",
+				"CLUSTER_POD_DOCKER_PORT":      "2376",
+				"CLUSTER_POD_API_SERVER_PORT":  "6443",
+			}))
+			Expect(container.Ports).To(ConsistOf(
+				SatisfyAll(HaveField("Name", "docker"), HaveField("ContainerPort", int32(2376))),
+				SatisfyAll(HaveField("Name", "kube-apiserver"), HaveField("ContainerPort", int32(6443))),
+			))
+
+			// The pod's own Secret, read-only, where the image reads it.
+			certs := volumeMountedAt(&pod, "/etc/cluster-pod/certs")
+			Expect(certs.Secret).NotTo(BeNil())
+			Expect(container.VolumeMounts).To(ContainElement(SatisfyAll(
+				HaveField("MountPath", "/etc/cluster-pod/certs"),
+				HaveField("ReadOnly", BeTrue()),
+			)))
+
+			// Ready once the image writes its ready marker.
+			Expect(container.ReadinessProbe).NotTo(BeNil())
+			Expect(container.ReadinessProbe.Exec).NotTo(BeNil())
+			Expect(container.ReadinessProbe.Exec.Command).To(Equal(
+				[]string{"test", "-f", "/run/cluster-pod/ready"}))
+		})
 	})
 })
+
+var _ = Describe("A cluster pod's own objects", func() {
+	var stopManager func()
+
+	BeforeEach(func() {
+		stopManager = startManager()
+	})
+
+	AfterEach(func() {
+		stopManager()
+		cleanup()
+	})
+
+	It("are a Service and a NetworkPolicy of its name, the NetworkPolicy admitting nothing, and two Secrets, all owned by the pod", func() {
+		pool := newPool("objects", 2, 2)
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		pods := eventuallyClusterPods(pool, 2)
+
+		for i, pod := range pods {
+			other := pods[1-i]
+			name := types.NamespacedName{Namespace: clusterPodNamespace, Name: pod.Name}
+
+			service := &corev1.Service{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, name, service)
+			}, pollTimeout, pollInterval).Should(Succeed())
+			Expect(isControlledBy(service, pod.UID)).To(BeTrue(), "the Service is owned by its pod")
+			Expect(selects(service.Spec.Selector, &pod)).To(BeTrue())
+			Expect(selects(service.Spec.Selector, &other)).To(BeFalse())
+			Expect(service.Spec.Ports).To(ConsistOf(
+				SatisfyAll(HaveField("Port", int32(2376)), HaveField("TargetPort", intstr.FromString("docker"))),
+				SatisfyAll(HaveField("Port", int32(6443)), HaveField("TargetPort", intstr.FromString("kube-apiserver"))),
+			))
+
+			policy := &networkingv1.NetworkPolicy{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, name, policy)
+			}, pollTimeout, pollInterval).Should(Succeed())
+			Expect(isControlledBy(policy, pod.UID)).To(BeTrue(), "the NetworkPolicy is owned by its pod")
+			Expect(selects(policy.Spec.PodSelector.MatchLabels, &pod)).To(BeTrue())
+			Expect(selects(policy.Spec.PodSelector.MatchLabels, &other)).To(BeFalse())
+			Expect(policy.Spec.PodSelector.MatchExpressions).To(BeEmpty())
+			// Ingress policed, and no rule: nothing is admitted.
+			Expect(policy.Spec.PolicyTypes).To(Equal([]networkingv1.PolicyType{networkingv1.PolicyTypeIngress}))
+			Expect(policy.Spec.Ingress).To(BeEmpty())
+
+			// Two Secrets, one of them the Secret the pod mounts.
+			var secrets []corev1.Secret
+			Eventually(func() []corev1.Secret {
+				secrets = secretsOwnedBy(&pod)
+				return secrets
+			}, pollTimeout, pollInterval).Should(HaveLen(2))
+			mounted := volumeMountedAt(&pod, "/etc/cluster-pod/certs").Secret.SecretName
+			Expect(secrets).To(ContainElement(HaveField("Name", mounted)))
+		}
+	})
+})
+
+// selects reports whether a label selector given as a map selects a pod,
+// and selects something.
+func selects(selector map[string]string, pod *corev1.Pod) bool {
+	return len(selector) > 0 && labels.SelectorFromSet(selector).Matches(labels.Set(pod.Labels))
+}
+
+// secretsOwnedBy lists the Secrets in the cluster pods' namespace that a
+// cluster pod owns.
+func secretsOwnedBy(pod *corev1.Pod) []corev1.Secret {
+	GinkgoHelper()
+
+	list := &corev1.SecretList{}
+	Expect(k8sClient.List(ctx, list, client.InNamespace(clusterPodNamespace))).To(Succeed())
+	var owned []corev1.Secret
+	for _, secret := range list.Items {
+		if isControlledBy(&secret, pod.UID) {
+			owned = append(owned, secret)
+		}
+	}
+	return owned
+}
+
+// effectiveEnv returns the environment a container sees, where a later
+// variable of a name hides an earlier one.
+func effectiveEnv(env []corev1.EnvVar) map[string]string {
+	values := map[string]string{}
+	for _, variable := range env {
+		values[variable.Name] = variable.Value
+	}
+	return values
+}
 
 // volumeMountedAt returns the volume of a cluster pod's container mounted at
 // a path.

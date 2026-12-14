@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -17,15 +18,18 @@ type Options struct {
 }
 
 // CacheOptions returns the manager's cache options. The operator's grants
-// on pods are in the cluster pods' namespace alone, so it caches pods there
-// alone.
+// on pods, Services, NetworkPolicies and Secrets are in the cluster pods'
+// namespace alone, so it caches them there alone.
 func CacheOptions(options Options) cache.Options {
 	inClusterPodNamespace := cache.ByObject{
 		Namespaces: map[string]cache.Config{options.ClusterPodNamespace: {}},
 	}
 	return cache.Options{
 		ByObject: map[client.Object]cache.ByObject{
-			&corev1.Pod{}: inClusterPodNamespace,
+			&corev1.Pod{}:                 inClusterPodNamespace,
+			&corev1.Service{}:             inClusterPodNamespace,
+			&corev1.Secret{}:              inClusterPodNamespace,
+			&networkingv1.NetworkPolicy{}: inClusterPodNamespace,
 		},
 	}
 }
