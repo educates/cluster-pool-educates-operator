@@ -109,8 +109,8 @@ const (
 	// ReasonNotAuthorized: the claim binds no cluster pod until it is
 	// authorized.
 	ReasonNotAuthorized = "NotAuthorized"
-	// ReasonPoolFull: the claim's pool has no unclaimed cluster pod, and
-	// its maximum leaves no room for another.
+	// ReasonPoolFull: the claim's pool has no unclaimed cluster pod to
+	// bind, and its maximum leaves no room for another.
 	ReasonPoolFull = "PoolFull"
 	// ReasonNotBound: the claim is bound to no cluster pod yet, so it
 	// cannot be ready.

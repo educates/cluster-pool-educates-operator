@@ -137,10 +137,10 @@ Each cluster pod carries the label
 `clusterpool.operators.educates.dev/template-hash`, a hash of the
 template that made it. When the template changes, the pool deletes its
 unclaimed pods of an older template and starts pods of the new one in
-their place. A claimed pod runs on as it was until its claim releases
-it, so a new image reaches sessions as they start, and no session in
-progress loses its cluster. Changing `warm`, `maximum` or
-`startupTimeout` replaces no pod.
+their place, and no claim binds a pod of an older template meanwhile. A
+claimed pod runs on as it was until its claim releases it, so a new image
+reaches sessions as they start, and no session in progress loses its
+cluster. Changing `warm`, `maximum` or `startupTimeout` replaces no pod.
 
 The hash covers the template as the pool writes it, not what a variable
 reads from a Secret or a ConfigMap. A pool whose Secret changes keeps its
@@ -331,9 +331,9 @@ passes its size limit; or when it is not ready within the pool's startup
 timeout. The pool deletes a failed pod, claimed or not, with a
 `ClusterPodFailed` warning event saying why: the exit code and the
 termination message the image wrote, the kubelet's reason, or the
-timeout. It then starts another within its maximum. A pod that ends
-while it is being deleted, as when its claim's release deletes it, has
-not failed.
+timeout. It then starts another within its maximum. No claim binds a
+failed pod, even before the pool deletes it. A pod that ends while it is
+being deleted, as when its claim's release deletes it, has not failed.
 
 A claim whose cluster pod failed before the claim was ready binds
 another. One whose pod failed after is `Failed`, and binds no other: its

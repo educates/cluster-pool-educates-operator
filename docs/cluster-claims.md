@@ -107,8 +107,12 @@ nearest to ready:
    unclaimed together, those being deleted included, are fewer than its
    maximum.
 
+A claim never binds a cluster pod its pool is about to retire, even
+before the pool deletes it: one being deleted, one that ended, one not
+ready within its pool's startup timeout, or one of an older template.
+
 Otherwise the claim waits, `Pending`, with the reason `PoolFull`: the
-pool has no unclaimed pod and is at its maximum. A cluster pod being
+pool has no unclaimed pod to bind and is at its maximum. A cluster pod being
 deleted still runs until its containers stop, so it holds its place in
 the maximum until it is gone. The claim binds once a cluster pod frees,
 when another claim's goes and its release has deleted its cluster pod,
@@ -294,7 +298,7 @@ The claim's conditions say why it is where it is:
 | `Authorized` | `False` | `AwaitingAuthorization` | The claim's pool does not admit it |
 | `Bound` | `True` | `Bound` | The claim is bound to the cluster pod its message names |
 | `Bound` | `False` | `NotAuthorized` | A check refuses the claim, so it binds nothing |
-| `Bound` | `False` | `PoolFull` | The pool has no unclaimed pod and is at its maximum |
+| `Bound` | `False` | `PoolFull` | The pool has no unclaimed pod to bind and is at its maximum |
 | `Ready` | `True` | `SecretWritten` | The cluster pod is ready, and the claim's Secret is written |
 | `Ready` | `False` | `Starting` | The claim's cluster pod is still starting |
 | `Ready` | `False` | `NotBound` | The claim is bound to no cluster pod yet |

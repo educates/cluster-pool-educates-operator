@@ -39,6 +39,11 @@ var (
 	testEnv   *envtest.Environment
 	cfg       *rest.Config
 	k8sClient client.Client
+
+	// operatorCfg connects as the operator's own user, apart from the
+	// specs' admin, so an admission policy can tell the operator's requests
+	// from a spec's.
+	operatorCfg *rest.Config
 )
 
 func TestControllers(t *testing.T) {
@@ -78,6 +83,12 @@ var _ = BeforeSuite(func() {
 	k8sClient, err = client.New(cfg, client.Options{Scheme: scheme.Scheme})
 	Expect(err).NotTo(HaveOccurred())
 	Expect(k8sClient).NotTo(BeNil())
+
+	operator, err := testEnv.AddUser(envtest.User{Name: operatorUser, Groups: []string{"system:masters"}}, cfg)
+	Expect(err).NotTo(HaveOccurred())
+	operatorCfg = operator.Config()
+
+	keepHeldPoolFromOperator()
 })
 
 var _ = AfterSuite(func() {

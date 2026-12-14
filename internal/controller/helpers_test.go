@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	crconfig "sigs.k8s.io/controller-runtime/pkg/config"
@@ -43,7 +44,7 @@ const (
 )
 
 // startManager runs the operator's controllers, as cmd/main.go wires them,
-// until the returned stop function is called.
+// as the operator's own user, until the returned stop function is called.
 func startManager() (stop func()) {
 	GinkgoHelper()
 
@@ -56,7 +57,7 @@ func startManager() (stop func()) {
 		SweepInterval:       testSweepInterval,
 	}
 	skipNameValidation := true
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+	mgr, err := ctrl.NewManager(operatorCfg, ctrl.Options{
 		Scheme:     k8sClient.Scheme(),
 		Cache:      CacheOptions(options),
 		Metrics:    metricsserver.Options{BindAddress: "0"},
@@ -168,6 +169,20 @@ func getPool(name string) *clusterpoolv1alpha1.ClusterPool {
 	pool := &clusterpoolv1alpha1.ClusterPool{}
 	Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name}, pool)).To(Succeed())
 	return pool
+}
+
+// updatePool changes a pool's live version as change does.
+func updatePool(name string, change func(*clusterpoolv1alpha1.ClusterPool)) {
+	GinkgoHelper()
+
+	Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		pool := &clusterpoolv1alpha1.ClusterPool{}
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: name}, pool); err != nil {
+			return err
+		}
+		change(pool)
+		return k8sClient.Update(ctx, pool)
+	})).To(Succeed())
 }
 
 // clusterPodsOf lists the cluster pods a pool owns, by owner reference.

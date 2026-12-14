@@ -132,18 +132,19 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 }
 
 // bind binds an admitted claim to the unclaimed cluster pod of its pool
-// nearest to ready, or to a new one when it has none and is below its
-// maximum. When it binds none, it returns the claim's Bound condition saying
-// why.
+// nearest to ready, of those the pool keeps, or to a new one when it has
+// none and is below its maximum. When it binds none, it returns the claim's
+// Bound condition saying why.
 func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim,
 	pool *clusterpoolv1alpha1.ClusterPool) (*corev1.Pod, *metav1.Condition, error) {
 	pods, _, err := r.pods.ofPool(ctx, pool)
 	if err != nil {
 		return nil, nil, err
 	}
+	now := time.Now()
 	var candidate *corev1.Pod
 	for i := range pods {
-		if !isClaimed(&pods[i]) && (candidate == nil || nearerToReady(&pods[i], candidate)) {
+		if bindable(&pods[i], pool, now) && (candidate == nil || nearerToReady(&pods[i], candidate)) {
 			candidate = &pods[i]
 		}
 	}
@@ -159,8 +160,19 @@ func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1a
 		return pod, nil, err
 	}
 	return nil, unboundCondition(clusterpoolv1alpha1.ReasonPoolFull, fmt.Sprintf(
-		"The cluster pool %s has no unclaimed cluster pod, and its maximum of %d leaves no room for another.",
+		"The cluster pool %s has no unclaimed cluster pod to bind, and its maximum of %d leaves no room for another.",
 		pool.Name, pool.Spec.Maximum)), nil
+}
+
+// bindable reports whether a claim may bind a cluster pod: it is unclaimed,
+// and its pool keeps it. The pool retires a pod being deleted, one that
+// failed, and an unclaimed one of an older template, so a claim never binds
+// one of those, even before the pool deletes it.
+func bindable(pod *corev1.Pod, pool *clusterpoolv1alpha1.ClusterPool, now time.Time) bool {
+	return !isClaimed(pod) &&
+		pod.DeletionTimestamp.IsZero() &&
+		clusterPodFailure(pod, startupTimeout(pool), now) == "" &&
+		pod.Labels[clusterpoolv1alpha1.LabelTemplateHash] == templateHash(pool.Spec.Template)
 }
 
 // ensureSecret writes a claim's Secret once its cluster pod is ready, never

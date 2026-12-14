@@ -124,6 +124,48 @@ var _ = Describe("ClusterClaim", func() {
 			Expect(eventuallyBoundClusterPod(claim).Name).To(Equal(oldest.Name))
 		})
 
+		DescribeTable("never binds an unclaimed cluster pod its pool retires, even before the pool deletes it",
+			func(retire func(pool *clusterpoolv1alpha1.ClusterPool, pod *corev1.Pod)) {
+				// The operator may not delete the held pool's cluster pods, so
+				// the one the pool retires stays, as it is in the moment before
+				// the pool's reconciler deletes it.
+				pool := newPool(heldPool, 1, 2)
+				Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+				retired := eventuallyClusterPods(pool, 1)[0]
+
+				retire(pool, &retired)
+
+				claim := newClaim("lab-kagent-w01-s023", pool.Name)
+				Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+				pod := eventuallyBoundClusterPod(claim)
+				Expect(pod.Name).NotTo(Equal(retired.Name))
+				Consistently(func() []string {
+					return podNames(boundClusterPods(claim))
+				}, 2*time.Second, pollInterval).Should(Equal([]string{pod.Name}))
+			},
+			Entry("one that exited", func(_ *clusterpoolv1alpha1.ClusterPool, pod *corev1.Pod) {
+				markExited(pod, 1, "kind: create cluster failed")
+			}),
+			Entry("one not ready within the startup timeout", func(pool *clusterpoolv1alpha1.ClusterPool, pod *corev1.Pod) {
+				updatePool(pool.Name, func(pool *clusterpoolv1alpha1.ClusterPool) {
+					pool.Spec.StartupTimeout = &metav1.Duration{Duration: time.Second}
+				})
+				// Creation times have a resolution of a second.
+				time.Sleep(time.Until(pod.CreationTimestamp.Add(1100 * time.Millisecond)))
+			}),
+			Entry("one of an older template, ready", func(pool *clusterpoolv1alpha1.ClusterPool, pod *corev1.Pod) {
+				markReady(pod)
+				updatePool(pool.Name, func(pool *clusterpoolv1alpha1.ClusterPool) {
+					pool.Spec.Template.Image = "registry.example/cluster-pod:v2"
+				})
+			}),
+			Entry("one being deleted", func(_ *clusterpoolv1alpha1.ClusterPool, pod *corev1.Pod) {
+				hold(pod)
+				DeferCleanup(unhold, pod)
+				Expect(k8sClient.Delete(ctx, pod)).To(Succeed())
+			}),
+		)
+
 		It("binds a new cluster pod of its pool when none is unclaimed and the pool is below its maximum", func() {
 			pool := newPool("on-demand", 0, 1)
 			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
