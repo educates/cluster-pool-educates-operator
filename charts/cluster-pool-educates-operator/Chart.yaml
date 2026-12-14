@@ -11,4 +11,4 @@ type: application
 version: 0.1.0
 appVersion: 0.1.0
 sources:
-  - https://github.com/jorgemoralespou/cluster-pool-educates-operator
+  - https://github.com/educates/cluster-pool-educates-operator

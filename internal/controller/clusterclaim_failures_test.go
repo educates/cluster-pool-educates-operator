@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
+	clusterpoolv1alpha1 "github.com/educates/cluster-pool-educates-operator/api/v1alpha1"
 )
 
 var _ = Describe("A ClusterClaim whose cluster pod fails", func() {

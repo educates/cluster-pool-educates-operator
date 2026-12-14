@@ -13,7 +13,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
-	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
+	clusterpoolv1alpha1 "github.com/educates/cluster-pool-educates-operator/api/v1alpha1"
 )
 
 // The claim's Secret, which its claimant's session mounts: the suffix its

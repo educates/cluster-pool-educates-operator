@@ -9,7 +9,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/jorgemoralespou/cluster-pool-educates-operator/internal/pki"
+	"github.com/educates/cluster-pool-educates-operator/internal/pki"
 )
 
 // The keys of a cluster pod's CA Secret, which only the operator reads: the

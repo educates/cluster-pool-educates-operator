@@ -17,7 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
+	clusterpoolv1alpha1 "github.com/educates/cluster-pool-educates-operator/api/v1alpha1"
 )
 
 // Educates' kinds a claim's admission reads. A workshop namespace is named

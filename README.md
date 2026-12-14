@@ -36,7 +36,7 @@ training portal that hosts it, is in
 | `internal/controller/` | The reconcilers and their envtest suite |
 | `internal/pki/` | The CAs and certificates the operator mints for cluster pods |
 | `charts/cluster-pool-educates-operator/` | The Helm chart, the only way to install the operator, with the generated CRDs and RBAC |
-| `images/base-cluster-pod/` | The base cluster pod image, which the end-to-end suite runs and each kind of cluster's image builds on. The images of the kinds of cluster, kagent's among them, live in the repository [`jorgemoralespou/educates-cluster-pod-images`](https://github.com/jorgemoralespou/educates-cluster-pod-images) |
+| `images/base-cluster-pod/` | The base cluster pod image, which the end-to-end suite runs and each kind of cluster's image builds on. The images of the kinds of cluster, kagent's among them, live in the repository [`educates/educates-cluster-pod-images`](https://github.com/educates/educates-cluster-pod-images) |
 | `hack/cluster-pod/` | Scripts that run a cluster pod image as the operator runs one, with certificates they mint, and check an image against the cluster pod image contract |
 | `hack/lab-sessions/` | Scripts that drive a lab's session as a Learner would and time it, which validate the kagent labs on the operator |
 | `test/e2e/` | The end-to-end suite, run on a kind cluster of its own |
@@ -182,9 +182,9 @@ GHCR:
 
 | What | Where | Tags |
 | --- | --- | --- |
-| The operator image, for amd64 and arm64 | `ghcr.io/jorgemoralespou/cluster-pool-educates-operator` | `main` from each push to `main`; a `v*` tag's own and `latest` |
-| The base cluster pod image, for amd64 and arm64 | `ghcr.io/jorgemoralespou/cluster-pool-educates-operator/base-cluster-pod` | The same as the operator's |
-| The chart | `oci://ghcr.io/jorgemoralespou/charts/cluster-pool-educates-operator` | A `v*` tag's version, without its `v` |
+| The operator image, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator` | `main` from each push to `main`; a `v*` tag's own and `latest` |
+| The base cluster pod image, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod` | The same as the operator's |
+| The chart | `oci://ghcr.io/educates/charts/cluster-pool-educates-operator` | A `v*` tag's version, without its `v` |
 
 A release is a `v*` tag pushed, such as `v0.2.0`: both images are
 published as `v0.2.0` and `latest`, the chart is packaged as version
@@ -201,13 +201,13 @@ Install the published chart of a release in a namespace of its own,
 naming the release's version without its `v`:
 
 ```sh
-helm install cluster-pool oci://ghcr.io/jorgemoralespou/charts/cluster-pool-educates-operator \
+helm install cluster-pool oci://ghcr.io/educates/charts/cluster-pool-educates-operator \
   --version <version> \
   --namespace cluster-pool-system --create-namespace
 ```
 
 It runs the operator image of its release,
-`ghcr.io/jorgemoralespou/cluster-pool-educates-operator`, tagged as the
+`ghcr.io/educates/cluster-pool-educates-operator`, tagged as the
 release: an empty `image.tag` means the chart's appVersion.
 
 ### From a local build
@@ -270,7 +270,7 @@ kubectl get namespace cluster-pool-pods --show-labels
 
 | Value | Default | What it sets |
 | --- | --- | --- |
-| `image.repository` | `ghcr.io/jorgemoralespou/cluster-pool-educates-operator` | The operator image's repository |
+| `image.repository` | `ghcr.io/educates/cluster-pool-educates-operator` | The operator image's repository |
 | `image.tag` | The chart's appVersion | The operator image's tag |
 | `image.pullPolicy` | `Always` for `latest` and `main`, `IfNotPresent` otherwise | The operator image's pull policy |
 | `imagePullSecrets` | `[]` | Secrets for pulling the operator image |

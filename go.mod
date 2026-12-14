@@ -1,4 +1,4 @@
-module github.com/jorgemoralespou/cluster-pool-educates-operator
+module github.com/educates/cluster-pool-educates-operator
 
 go 1.27.0
 

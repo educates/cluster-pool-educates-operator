@@ -132,10 +132,10 @@ adding what its kind of cluster installs and nothing of the contract.
 ### Building an image on the base image
 
 The images of the kinds of cluster live in the repository
-[`jorgemoralespou/educates-cluster-pod-images`](https://github.com/jorgemoralespou/educates-cluster-pod-images),
-which publishes each at `ghcr.io/jorgemoralespou/educates-cluster-pod-images/<kind>`.
+[`educates/educates-cluster-pod-images`](https://github.com/educates/educates-cluster-pod-images),
+which publishes each at `ghcr.io/educates/educates-cluster-pod-images/<kind>`.
 The kagent image, the first there, is published at
-`ghcr.io/jorgemoralespou/educates-cluster-pod-images/kagent`, `:main`
+`ghcr.io/educates/educates-cluster-pod-images/kagent`, `:main`
 until its first release. Each names, in a build argument, the released
 base image it builds on, and a local build can name instead a base image
 pushed to the local cluster's registry on `localhost:5001`, as
@@ -149,7 +149,7 @@ cluster needs the cluster created differently, a kind configuration.
 ```dockerfile
 # The base image it builds on: a released one, or a local build such as
 # localhost:5001/cluster-pool/base-cluster-pod:latest.
-ARG BASE_IMAGE=ghcr.io/jorgemoralespou/cluster-pool-educates-operator/base-cluster-pod:main
+ARG BASE_IMAGE=ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod:main
 
 FROM ${BASE_IMAGE}
 

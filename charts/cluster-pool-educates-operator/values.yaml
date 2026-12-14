@@ -2,7 +2,7 @@ image:
   # -- The operator image's repository, without a tag: the image GitHub
   # Actions publish. A local build, pushed to the local cluster's registry
   # with `make docker-build docker-push`, names its own.
-  repository: ghcr.io/jorgemoralespou/cluster-pool-educates-operator
+  repository: ghcr.io/educates/cluster-pool-educates-operator
   # -- The operator image's tag. Empty means the chart's appVersion, the
   # release the chart was packaged for.
   tag: ""

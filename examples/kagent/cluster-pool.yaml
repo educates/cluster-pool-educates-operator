@@ -2,8 +2,8 @@
 # sized as the checkpoint set: one warm cluster pod, two at most.
 #
 # The kagent cluster pod image lives in the repository
-# jorgemoralespou/educates-cluster-pod-images, which publishes it at
-# ghcr.io/jorgemoralespou/educates-cluster-pod-images/kagent, :main until its
+# educates/educates-cluster-pod-images, which publishes it at
+# ghcr.io/educates/educates-cluster-pod-images/kagent, :main until its
 # first release. For local work, name instead a build of it pushed to the
 # local cluster's registry on localhost:5001.
 #
@@ -23,7 +23,7 @@ spec:
   maximum: 2
   startupTimeout: 5m
   template:
-    image: ghcr.io/jorgemoralespou/educates-cluster-pod-images/kagent:main
+    image: ghcr.io/educates/educates-cluster-pod-images/kagent:main
     imagePullPolicy: Always
     env:
       - name: OPENAI_API_KEY

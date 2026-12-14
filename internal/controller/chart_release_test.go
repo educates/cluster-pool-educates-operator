@@ -30,7 +30,7 @@ var _ = Describe("The chart's operator", func() {
 
 	It("runs the published image of the chart's appVersion unless the values name another", func() {
 		Expect(operatorContainer()).To(SatisfyAll(
-			HaveField("Image", "ghcr.io/jorgemoralespou/cluster-pool-educates-operator:"+chartAppVersion()),
+			HaveField("Image", "ghcr.io/educates/cluster-pool-educates-operator:"+chartAppVersion()),
 			HaveField("ImagePullPolicy", corev1.PullIfNotPresent),
 		))
 		Expect(operatorContainer("image.repository=localhost:5001/cluster-pool/operator", "image.tag=dev")).To(

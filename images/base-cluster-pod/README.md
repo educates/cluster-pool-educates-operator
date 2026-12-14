@@ -37,7 +37,7 @@ takes an image of several platforms.
 ## The published image
 
 GitHub Actions publish the image at
-`ghcr.io/jorgemoralespou/cluster-pool-educates-operator/base-cluster-pod`
+`ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod`
 for amd64 and arm64: `:main` from each push to `main`, and from a `v*`
 tag that version, which the operator's release shares, and `:latest`.
 Each platform is built natively, on a runner of its architecture, by

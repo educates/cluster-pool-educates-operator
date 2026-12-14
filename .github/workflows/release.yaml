@@ -8,7 +8,7 @@
 # contract.
 #
 # The images of the kinds of cluster, kagent's among them, are published
-# from jorgemoralespou/educates-cluster-pod-images, so nothing here builds
+# from educates/educates-cluster-pod-images, so nothing here builds
 # them.
 name: Release
 
@@ -290,7 +290,7 @@ jobs:
           # pushed, or the chart installs an image that is not there. Stamped
           # here rather than committed, so the working tree keeps the
           # published identity, and by line, so the values keep their layout.
-          sed -i "s|^  repository: ghcr\.io/jorgemoralespou/cluster-pool-educates-operator\$|  repository: ${OPERATOR_IMAGE}|" \
+          sed -i "s|^  repository: ghcr\.io/educates/cluster-pool-educates-operator\$|  repository: ${OPERATOR_IMAGE}|" \
             "${chart}/values.yaml"
           [[ "$(yq '.image.repository' "${chart}/values.yaml")" == "${OPERATOR_IMAGE}" ]] \
             || { echo "::error::could not name ${OPERATOR_IMAGE} in ${chart}/values.yaml"; exit 1; }

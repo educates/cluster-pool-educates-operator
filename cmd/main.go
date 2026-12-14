@@ -15,8 +15,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
-	"github.com/jorgemoralespou/cluster-pool-educates-operator/internal/controller"
+	clusterpoolv1alpha1 "github.com/educates/cluster-pool-educates-operator/api/v1alpha1"
+	"github.com/educates/cluster-pool-educates-operator/internal/controller"
 )
 
 // leaderElectionID names the Lease the active replica holds in the

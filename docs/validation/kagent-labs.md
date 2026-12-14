@@ -34,8 +34,8 @@ catches.
   `kind-educates-cluster-pool`. Pass the context to every command, as
   below; nothing here sets or changes the kubeconfig's current context.
 - **The kagent cluster pod image**, which lives in the repository
-  [`jorgemoralespou/educates-cluster-pod-images`](https://github.com/jorgemoralespou/educates-cluster-pod-images)
-  and is published at `ghcr.io/jorgemoralespou/educates-cluster-pod-images/kagent`,
+  [`educates/educates-cluster-pod-images`](https://github.com/educates/educates-cluster-pod-images)
+  and is published at `ghcr.io/educates/educates-cluster-pod-images/kagent`,
   `:main` until its first release. The pool below runs the published
   image. To validate a change to the image before it is published, build
   it from that repository, push it to the cluster's registry on
@@ -115,7 +115,7 @@ spec:
   maximum: 2
   startupTimeout: 5m
   template:
-    image: ghcr.io/jorgemoralespou/educates-cluster-pod-images/kagent:main
+    image: ghcr.io/educates/educates-cluster-pod-images/kagent:main
     imagePullPolicy: Always
     env:
       - name: OPENAI_API_KEY
