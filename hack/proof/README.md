@@ -7,9 +7,12 @@ Workshops claim a cluster pod rather than run Docker of their own.
 
 They need bash 5 (Homebrew's on macOS), `kubectl` with the context of an
 Educates local cluster, `kind-educates` unless `CONTEXT` names another,
-`jq`, `yq`, `curl` and OpenSSL 3, and the image of
+`jq`, `yq`, `curl` and OpenSSL 3, and a kagent cluster pod image in the
+cluster's registry: `localhost:5001/cluster-pool/kagent-cluster-pod:draft`,
+the proof's draft, built from `images/kagent-cluster-pod/` at commit
+`0b426a1`, unless `IMAGE` names another, such as the `:latest` that
 [`images/kagent-cluster-pod/`](../../images/kagent-cluster-pod/README.md)
-built and pushed. Certificates and keys go into `.certs/`, measurements into
+builds. Certificates and keys go into `.certs/`, measurements into
 `.results/`; Git ignores both.
 
 | Script | What it does |
