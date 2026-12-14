@@ -52,9 +52,12 @@ func (r *ClusterClaimReconciler) lostClusterPod(ctx context.Context, claim *clus
 		return &claimFailure{settled: true}, nil
 	}
 
-	secret, err := r.claimSecretOf(ctx, claim)
+	secret, claims, err := r.readClaimSecret(ctx, claim)
 	if err != nil {
 		return nil, err
+	}
+	if !claims {
+		secret = nil
 	}
 	failure := &claimFailure{clusterPod: claim.Status.ClusterPod}
 	if secret != nil {
@@ -84,21 +87,6 @@ func (r *ClusterClaimReconciler) lostClusterPod(ctx context.Context, claim *clus
 		return nil, nil
 	}
 	return failure, nil
-}
-
-// claimSecretOf returns a claim's Secret, or nil when it has none.
-func (r *ClusterClaimReconciler) claimSecretOf(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) (*corev1.Secret, error) {
-	secret := &corev1.Secret{}
-	err := r.APIReader.Get(ctx, types.NamespacedName{Namespace: claim.Namespace, Name: claimSecretName(claim)}, secret)
-	switch {
-	case apierrors.IsNotFound(err):
-		return nil, nil
-	case err != nil:
-		return nil, fmt.Errorf("read the Secret %s: %w", claimSecretName(claim), err)
-	case !metav1.IsControlledBy(secret, claim):
-		return nil, nil
-	}
-	return secret, nil
 }
 
 // fail makes a claim Failed, for good, with an event: its status names

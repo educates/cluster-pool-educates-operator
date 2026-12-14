@@ -229,13 +229,7 @@ func (r *ClusterClaimReconciler) claimsInNamespace(ctx context.Context, obj clie
 		ctrl.LoggerFrom(ctx).Error(err, "list the claims waiting in a namespace", "namespace", obj.GetName())
 		return nil
 	}
-	var requests []reconcile.Request
-	for _, claim := range list.Items {
-		if claim.Status.Phase == "" || claim.Status.Phase == clusterpoolv1alpha1.ClusterClaimPending {
-			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&claim)})
-		}
-	}
-	return requests
+	return pendingOf(list.Items)
 }
 
 // claimOfWorkshopSession maps a WorkshopSession to the claim named after it

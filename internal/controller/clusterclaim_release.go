@@ -117,16 +117,3 @@ func (r *ClusterClaimReconciler) deleteClusterPods(ctx context.Context, claim *c
 	}
 	return pods, nil
 }
-
-// allBoundTo lists the cluster pods bound to a claim, those being deleted
-// included.
-func (c *clusterPods) allBoundTo(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) ([]corev1.Pod, error) {
-	list := &corev1.PodList{}
-	if err := c.apiReader.List(ctx, list,
-		client.InNamespace(c.namespace),
-		client.MatchingLabels{clusterpoolv1alpha1.LabelClaimUID: string(claim.UID)},
-	); err != nil {
-		return nil, fmt.Errorf("list the cluster pods bound to the claim: %w", err)
-	}
-	return list.Items, nil
-}

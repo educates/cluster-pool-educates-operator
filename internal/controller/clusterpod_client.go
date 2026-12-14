@@ -168,22 +168,33 @@ func (c *clusterPods) ofPool(ctx context.Context, pool *clusterpoolv1alpha1.Clus
 	return pods, deleting, nil
 }
 
-// boundTo returns the cluster pod bound to a claim, or nil when none is.
-// The pod's labels are the binding's source of truth.
+// boundTo returns the cluster pod bound to a claim that is not being
+// deleted, or nil when none is. The pod's labels are the binding's source
+// of truth.
 func (c *clusterPods) boundTo(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) (*corev1.Pod, error) {
+	pods, err := c.allBoundTo(ctx, claim)
+	if err != nil {
+		return nil, err
+	}
+	for i := range pods {
+		if pods[i].DeletionTimestamp.IsZero() {
+			return &pods[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// allBoundTo lists the cluster pods bound to a claim, those being deleted
+// included.
+func (c *clusterPods) allBoundTo(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) ([]corev1.Pod, error) {
 	list := &corev1.PodList{}
 	if err := c.apiReader.List(ctx, list,
 		client.InNamespace(c.namespace),
 		client.MatchingLabels{clusterpoolv1alpha1.LabelClaimUID: string(claim.UID)},
 	); err != nil {
-		return nil, fmt.Errorf("list the cluster pod bound to the claim: %w", err)
+		return nil, fmt.Errorf("list the cluster pods bound to the claim: %w", err)
 	}
-	for i := range list.Items {
-		if list.Items[i].DeletionTimestamp.IsZero() {
-			return &list.Items[i], nil
-		}
-	}
-	return nil, nil
+	return list.Items, nil
 }
 
 // writeBinding binds an unclaimed cluster pod to a claim by writing the

@@ -48,37 +48,54 @@ func (r *ClusterPoolReconciler) retire(ctx context.Context, pool *clusterpoolv1a
 // or zero when none is starting.
 func (r *ClusterPoolReconciler) deleteFailed(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
 	pods []corev1.Pod) ([]corev1.Pod, time.Duration, error) {
-	log := logf.FromContext(ctx)
 	now := time.Now()
 	timeout := startupTimeout(pool)
 
-	var left []corev1.Pod
+	failures := map[string]string{}
+	var failed []*corev1.Pod
 	var next time.Duration
 	for i := range pods {
 		pod := &pods[i]
-		failure := clusterPodFailure(pod, timeout, now)
-		if failure == "" {
-			if err := r.pods.recordFirstReady(ctx, pod, now); err != nil {
-				return nil, 0, err
-			}
-			left = append(left, *pod)
-			if !wasReady(pod) {
-				next = sooner(next, pod.CreationTimestamp.Add(timeout).Sub(now))
-			}
+		if failure := clusterPodFailure(pod, timeout, now); failure != "" {
+			failures[pod.Name] = failure
+			failed = append(failed, pod)
 			continue
 		}
-		deleted, err := r.pods.deleteUnchanged(ctx, pod)
-		if err != nil {
+		if err := r.pods.recordFirstReady(ctx, pod, now); err != nil {
 			return nil, 0, err
 		}
-		if !deleted {
-			left = append(left, *pod)
-			continue
+		if !wasReady(pod) {
+			next = sooner(next, pod.CreationTimestamp.Add(timeout).Sub(now))
 		}
-		log.Info("deleted a failed cluster pod", "pod", pod.Name, "failure", failure)
-		r.Recorder.Eventf(pool, pod, corev1.EventTypeWarning, poolEventReasonClusterPodFailed, actionDelete, "%s", failure)
+	}
+	left, err := r.retireEach(ctx, pods, failed, func(pod *corev1.Pod) {
+		logf.FromContext(ctx).Info("deleted a failed cluster pod", "pod", pod.Name, "failure", failures[pod.Name])
+		r.Recorder.Eventf(pool, pod, corev1.EventTypeWarning, poolEventReasonClusterPodFailed, actionDelete,
+			"%s", failures[pod.Name])
+	})
+	if err != nil {
+		return nil, 0, err
 	}
 	return left, next, nil
+}
+
+// retireEach deletes each of the pods to retire, of a pool's pods, unless
+// it changed since it was read, as when a claim bound it meanwhile, and
+// calls retired for each it deletes. It returns the pool's pods left.
+func (r *ClusterPoolReconciler) retireEach(ctx context.Context, pods []corev1.Pod, retiring []*corev1.Pod,
+	retired func(*corev1.Pod)) ([]corev1.Pod, error) {
+	gone := map[string]bool{}
+	for _, pod := range retiring {
+		deleted, err := r.pods.deleteUnchanged(ctx, pod)
+		if err != nil {
+			return nil, err
+		}
+		if deleted {
+			gone[pod.Name] = true
+			retired(pod)
+		}
+	}
+	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool { return gone[pod.Name] }), nil
 }
 
 // clusterPodFailure says how a cluster pod failed, or returns "" when it
@@ -155,24 +172,15 @@ func (c *clusterPods) recordFirstReady(ctx context.Context, pod *corev1.Pod, now
 func (r *ClusterPoolReconciler) deleteOutdated(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
 	pods []corev1.Pod) ([]corev1.Pod, error) {
 	current := templateHash(pool.Spec.Template)
-	var left []corev1.Pod
+	var outdated []*corev1.Pod
 	for i := range pods {
-		pod := &pods[i]
-		if isClaimed(pod) || pod.Labels[clusterpoolv1alpha1.LabelTemplateHash] == current {
-			left = append(left, *pod)
-			continue
+		if !isClaimed(&pods[i]) && pods[i].Labels[clusterpoolv1alpha1.LabelTemplateHash] != current {
+			outdated = append(outdated, &pods[i])
 		}
-		deleted, err := r.pods.deleteUnchanged(ctx, pod)
-		if err != nil {
-			return nil, err
-		}
-		if !deleted {
-			left = append(left, *pod)
-			continue
-		}
-		logf.FromContext(ctx).Info("deleted a cluster pod of an older template", "pod", pod.Name)
 	}
-	return left, nil
+	return r.retireEach(ctx, pods, outdated, func(pod *corev1.Pod) {
+		logf.FromContext(ctx).Info("deleted a cluster pod of an older template", "pod", pod.Name)
+	})
 }
 
 // templateHash returns a hash of a cluster pod template, which tells the
@@ -210,18 +218,9 @@ func (r *ClusterPoolReconciler) deleteExcess(ctx context.Context, pool *clusterp
 		return 0
 	})
 
-	gone := map[string]bool{}
-	for _, pod := range unclaimed[:excess] {
-		deleted, err := r.pods.deleteUnchanged(ctx, pod)
-		if err != nil {
-			return nil, err
-		}
-		if deleted {
-			logf.FromContext(ctx).Info("deleted a cluster pod past the warm count", "pod", pod.Name)
-			gone[pod.Name] = true
-		}
-	}
-	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool { return gone[pod.Name] }), nil
+	return r.retireEach(ctx, pods, unclaimed[:excess], func(pod *corev1.Pod) {
+		logf.FromContext(ctx).Info("deleted a cluster pod past the warm count", "pod", pod.Name)
+	})
 }
 
 // startupTimeout returns how long a pool's cluster pods have to become

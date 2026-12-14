@@ -179,16 +179,16 @@ func bindable(pod *corev1.Pod, pool *clusterpoolv1alpha1.ClusterPool, now time.T
 // before, and reports whether it is written. The claimant's certificates are
 // minted once: a claim whose Secret exists keeps it.
 func (r *ClusterClaimReconciler) ensureSecret(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim, pod *corev1.Pod) (bool, error) {
-	existing := &corev1.Secret{}
-	err := r.APIReader.Get(ctx, types.NamespacedName{Namespace: claim.Namespace, Name: claimSecretName(claim)}, existing)
-	if err == nil {
-		if !metav1.IsControlledBy(existing, claim) {
-			return false, fmt.Errorf("the Secret %s exists and is not the claim's", existing.Name)
-		}
+	existing, claims, err := r.readClaimSecret(ctx, claim)
+	switch {
+	case err != nil:
+		return false, err
+	case existing != nil && !claims:
+		return false, fmt.Errorf("the Secret %s exists and is not the claim's", existing.Name)
+	case existing != nil:
 		return true, nil
-	}
-	if !apierrors.IsNotFound(err) || !isReady(pod) {
-		return false, client.IgnoreNotFound(err)
+	case !isReady(pod):
+		return false, nil
 	}
 
 	cas, err := r.pods.readCAs(ctx, pod)
@@ -375,10 +375,15 @@ func (r *ClusterClaimReconciler) waitingClaims(ctx context.Context, poolName str
 		ctrl.LoggerFrom(ctx).Error(err, "list the claims waiting on a pool", "pool", poolName)
 		return nil
 	}
+	return pendingOf(list.Items)
+}
+
+// pendingOf returns the claims of a list that are not bound yet.
+func pendingOf(claims []clusterpoolv1alpha1.ClusterClaim) []reconcile.Request {
 	var requests []reconcile.Request
-	for _, claim := range list.Items {
-		if claim.Status.Phase == "" || claim.Status.Phase == clusterpoolv1alpha1.ClusterClaimPending {
-			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&claim)})
+	for i := range claims {
+		if phase := claims[i].Status.Phase; phase == "" || phase == clusterpoolv1alpha1.ClusterClaimPending {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&claims[i])})
 		}
 	}
 	return requests
