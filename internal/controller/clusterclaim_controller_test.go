@@ -286,9 +286,14 @@ var _ = Describe("ClusterClaim", func() {
 			Expect(eventuallyBoundClusterPod(ready).Name).To(Equal(pods[0].Name))
 			secret := eventuallyClaimSecret(ready)
 
+			// The second claim binds a starting pod: the pool's other first
+			// pod, or the replacement the first binding started, whichever
+			// is nearer to ready. Both may be created in the same second,
+			// the resolution of a creation time.
 			starting := newClaim("lab-kagent-w01-s015", pool.Name)
 			Expect(k8sClient.Create(ctx, starting)).To(Succeed())
-			Expect(eventuallyBoundClusterPod(starting).Name).To(Equal(pods[1].Name))
+			startingPod := eventuallyBoundClusterPod(starting)
+			Expect(startingPod.Name).NotTo(Equal(pods[0].Name))
 			eventuallyClusterPods(pool, 3)
 
 			// The operator stops, and the claims' statuses are lost with it:
@@ -308,11 +313,11 @@ var _ = Describe("ClusterClaim", func() {
 				g.Expect(status.SecretName).To(Equal(secret.Name))
 				status = getClaim(g, starting).Status
 				g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimBound))
-				g.Expect(status.ClusterPod).To(Equal(pods[1].Name))
+				g.Expect(status.ClusterPod).To(Equal(startingPod.Name))
 			}, pollTimeout, pollInterval).Should(Succeed())
 			Consistently(func(g Gomega) {
 				g.Expect(boundClusterPods(ready)).To(ConsistOf(HaveField("Name", pods[0].Name)))
-				g.Expect(boundClusterPods(starting)).To(ConsistOf(HaveField("Name", pods[1].Name)))
+				g.Expect(boundClusterPods(starting)).To(ConsistOf(HaveField("Name", startingPod.Name)))
 				same := &corev1.Secret{}
 				g.Expect(k8sClient.Get(ctx, clientKey(secret), same)).To(Succeed())
 				g.Expect(same.UID).To(Equal(secret.UID))
@@ -322,7 +327,7 @@ var _ = Describe("ClusterClaim", func() {
 			consistentlyClusterPods(pool, 3)
 
 			// The claim still starting gets its Secret once its pod is ready.
-			markReady(&pods[1])
+			markReady(startingPod)
 			eventuallyClaimSecret(starting)
 		})
 	})
