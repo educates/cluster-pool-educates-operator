@@ -57,8 +57,19 @@ spec:
           spec:
             description: |-
               ClusterClaimSpec names the cluster pool a claim takes its cluster pod
-              from.
+              from, and what it presents to that pool's claim authorization.
             properties:
+              claimAuthorization:
+                description: |-
+                  ClaimAuthorization is what the claim presents to its pool's claim
+                  authorization.
+                properties:
+                  sharedSecret:
+                    description: |-
+                      SharedSecret must equal the pool's claimAuthorization.sharedSecret
+                      when the pool sets one.
+                    type: string
+                type: object
               pool:
                 description: |-
                   Pool names the ClusterPool the claim takes a cluster pod from, and so

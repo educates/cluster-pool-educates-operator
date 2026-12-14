@@ -91,6 +91,128 @@ var _ = Describe("Admitting a ClusterClaim", func() {
 
 		eventuallyAdmittedAndBound(claim)
 	})
+
+	It("refuses a claim from a namespace its pool's selector does not match with AwaitingAuthorization, and admits it once the namespace is relabelled", func() {
+		pool := newPool("course-only", 1, 2)
+		pool.Spec.ClaimAuthorization = &clusterpoolv1alpha1.ClusterPoolClaimAuthorization{
+			NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+				"training.educates.dev/portal.name": "kagent-course",
+			}},
+		}
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		eventuallyClusterPods(pool, 1)
+		labelNamespace("lab-kagent-w06", map[string]string{"training.educates.dev/portal.name": "another-course"})
+		ensureLiveSession("lab-kagent-w06", "lab-kagent-w06-s001")
+		claim := claimIn("lab-kagent-w06", "lab-kagent-w06-s001", pool.Name)
+		Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+
+		eventuallyRefused(claim, "AwaitingAuthorization")
+		consistentlyUnbound(claim)
+
+		labelNamespace("lab-kagent-w06", map[string]string{"training.educates.dev/portal.name": "kagent-course"})
+
+		eventuallyAdmittedAndBound(claim)
+		Expect(getClaim(Default, claim).Generation).To(Equal(claim.Generation), "the claim itself is untouched")
+	})
+
+	It("refuses a claim that presents another shared secret than its pool's with AwaitingAuthorization, and admits it once the pool's matches", func() {
+		pool := newPool("secret-2026", 1, 2)
+		pool.Spec.ClaimAuthorization = &clusterpoolv1alpha1.ClusterPoolClaimAuthorization{SharedSecret: "kagent-course-2026"}
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		eventuallyClusterPods(pool, 1)
+		claim := newClaim("lab-kagent-w01-s108", pool.Name)
+		claim.Spec.ClaimAuthorization = &clusterpoolv1alpha1.ClusterClaimAuthorization{SharedSecret: "kagent-course-2025"}
+		Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+
+		eventuallyRefused(claim, "AwaitingAuthorization")
+		consistentlyUnbound(claim)
+
+		pool = getPool(pool.Name)
+		pool.Spec.ClaimAuthorization.SharedSecret = "kagent-course-2025"
+		Expect(k8sClient.Update(ctx, pool)).To(Succeed())
+
+		eventuallyAdmittedAndBound(claim)
+		Expect(getClaim(Default, claim).Generation).To(Equal(claim.Generation), "the claim itself is untouched")
+	})
+
+	It("refuses a claim that presents no shared secret to a pool that asks for one with AwaitingAuthorization", func() {
+		pool := newPool("secret-asked", 1, 2)
+		pool.Spec.ClaimAuthorization = &clusterpoolv1alpha1.ClusterPoolClaimAuthorization{SharedSecret: "kagent-course-2026"}
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		eventuallyClusterPods(pool, 1)
+		claim := newClaim("lab-kagent-w01-s109", pool.Name)
+		Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+
+		eventuallyRefused(claim, "AwaitingAuthorization")
+		consistentlyUnbound(claim)
+	})
+
+	It("admits a claim from a namespace its pool's selector matches that presents the pool's shared secret", func() {
+		pool := newPool("course-and-secret", 1, 2)
+		pool.Spec.ClaimAuthorization = &clusterpoolv1alpha1.ClusterPoolClaimAuthorization{
+			NamespaceSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+				Key:      "training.educates.dev/workshop.name",
+				Operator: metav1.LabelSelectorOpIn,
+				Values:   []string{"lab-kagent-a01", "lab-kagent-b02"},
+			}}},
+			SharedSecret: "kagent-course-2026",
+		}
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		labelNamespace("lab-kagent-w07", map[string]string{"training.educates.dev/workshop.name": "lab-kagent-b02"})
+		ensureLiveSession("lab-kagent-w07", "lab-kagent-w07-s001")
+		claim := claimIn("lab-kagent-w07", "lab-kagent-w07-s001", pool.Name)
+		claim.Spec.ClaimAuthorization = &clusterpoolv1alpha1.ClusterClaimAuthorization{SharedSecret: "kagent-course-2026"}
+		Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+
+		eventuallyAdmittedAndBound(claim)
+	})
+
+	It("admits, from a pool with no claim authorization, a live session's claim from any workshop namespace", func() {
+		pool := newPool("open", 0, 2)
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		labelNamespace("lab-kagent-w08", map[string]string{"training.educates.dev/portal.name": "kagent-course"})
+		labelNamespace("lab-other-w01", map[string]string{"training.educates.dev/portal.name": "another-course"})
+		ensureLiveSession("lab-kagent-w08", "lab-kagent-w08-s001")
+		ensureLiveSession("lab-other-w01", "lab-other-w01-s001")
+		claims := []*clusterpoolv1alpha1.ClusterClaim{
+			claimIn("lab-kagent-w08", "lab-kagent-w08-s001", pool.Name),
+			claimIn("lab-other-w01", "lab-other-w01-s001", pool.Name),
+		}
+		claims[1].Spec.ClaimAuthorization = &clusterpoolv1alpha1.ClusterClaimAuthorization{SharedSecret: "unasked"}
+		for _, claim := range claims {
+			Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+		}
+
+		for _, claim := range claims {
+			eventuallyAdmittedAndBound(claim)
+		}
+	})
+
+	It("keeps a bound claim bound when a later check would refuse it", func() {
+		pool := newPool("checked-once", 1, 2)
+		pool.Spec.ClaimAuthorization = &clusterpoolv1alpha1.ClusterPoolClaimAuthorization{
+			NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+				"training.educates.dev/portal.name": "kagent-course",
+			}},
+		}
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		labelNamespace("lab-kagent-w09", map[string]string{"training.educates.dev/portal.name": "kagent-course"})
+		ensureLiveSession("lab-kagent-w09", "lab-kagent-w09-s001")
+		claim := claimIn("lab-kagent-w09", "lab-kagent-w09-s001", pool.Name)
+		Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+		pod := eventuallyAdmittedAndBound(claim)
+
+		labelNamespace("lab-kagent-w09", map[string]string{"training.educates.dev/portal.name": "another-course"})
+		markBeingDeleted(ensureWorkshopSession("lab-kagent-w09-s001", "lab-kagent-w09"))
+
+		Consistently(func(g Gomega) {
+			g.Expect(boundClusterPods(claim)).To(ConsistOf(HaveField("Name", pod.Name)))
+			status := getClaim(g, claim).Status
+			g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimBound))
+			g.Expect(status.ClusterPod).To(Equal(pod.Name))
+			g.Expect(meta.IsStatusConditionTrue(status.Conditions, "Authorized")).To(BeTrue())
+		}, 2*time.Second, pollInterval).Should(Succeed())
+	})
 })
 
 // claimIn returns a claim on a pool, in a namespace, whether or not a

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -63,7 +65,55 @@ func (r *ClusterClaimReconciler) authorize(ctx context.Context, claim *clusterpo
 			"The cluster pool %s is being deleted.", claim.Spec.Pool), nil
 	}
 
+	if refusal, err := r.checkPoolAuthorization(ctx, claim, pool); refusal != nil || err != nil {
+		return nil, refusal, err
+	}
 	return pool, authorizedCondition(claim), nil
+}
+
+// checkPoolAuthorization refuses a claim its pool's claim authorization
+// does not admit, returning the Authorized condition saying why: one whose
+// namespace's labels the pool's namespace selector does not match, or that
+// does not present the pool's shared secret.
+func (r *ClusterClaimReconciler) checkPoolAuthorization(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim,
+	pool *clusterpoolv1alpha1.ClusterPool) (*metav1.Condition, error) {
+	authorization := pool.Spec.ClaimAuthorization
+	if authorization == nil {
+		return nil, nil
+	}
+
+	if authorization.NamespaceSelector != nil {
+		selector, err := metav1.LabelSelectorAsSelector(authorization.NamespaceSelector)
+		if err != nil {
+			return refused(clusterpoolv1alpha1.ReasonAwaitingAuthorization,
+				"The cluster pool %s's namespace selector is not valid: %v.", pool.Name, err), nil
+		}
+		namespace := &corev1.Namespace{}
+		if err := r.Get(ctx, types.NamespacedName{Name: claim.Namespace}, namespace); err != nil {
+			return nil, fmt.Errorf("read the namespace %s: %w", claim.Namespace, err)
+		}
+		if !selector.Matches(labels.Set(namespace.Labels)) {
+			return refused(clusterpoolv1alpha1.ReasonAwaitingAuthorization,
+				"The labels of the namespace %s do not match the cluster pool %s's namespace selector.",
+				claim.Namespace, pool.Name), nil
+		}
+	}
+
+	if authorization.SharedSecret != "" && !presentsSharedSecret(claim, authorization.SharedSecret) {
+		return refused(clusterpoolv1alpha1.ReasonAwaitingAuthorization,
+			"The claim does not present the shared secret the cluster pool %s asks for.", pool.Name), nil
+	}
+	return nil, nil
+}
+
+// presentsSharedSecret reports whether a claim presents a shared secret,
+// comparing in constant time so the time taken tells nothing of it.
+func presentsSharedSecret(claim *clusterpoolv1alpha1.ClusterClaim, secret string) bool {
+	var presented string
+	if claim.Spec.ClaimAuthorization != nil {
+		presented = claim.Spec.ClaimAuthorization.SharedSecret
+	}
+	return subtle.ConstantTimeCompare([]byte(presented), []byte(secret)) == 1
 }
 
 // checkSession refuses a claim that is not a live session's, returning the

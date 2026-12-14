@@ -6,13 +6,27 @@ import (
 )
 
 // ClusterClaimSpec names the cluster pool a claim takes its cluster pod
-// from.
+// from, and what it presents to that pool's claim authorization.
 type ClusterClaimSpec struct {
 	// Pool names the ClusterPool the claim takes a cluster pod from, and so
 	// the kind of cluster its claimant gets. It cannot be changed once set.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="pool cannot be changed"
 	Pool string `json:"pool"`
+
+	// ClaimAuthorization is what the claim presents to its pool's claim
+	// authorization.
+	// +optional
+	ClaimAuthorization *ClusterClaimAuthorization `json:"claimAuthorization,omitempty"`
+}
+
+// ClusterClaimAuthorization is what a claim presents to its pool's claim
+// authorization.
+type ClusterClaimAuthorization struct {
+	// SharedSecret must equal the pool's claimAuthorization.sharedSecret
+	// when the pool sets one.
+	// +optional
+	SharedSecret string `json:"sharedSecret,omitempty"`
 }
 
 // ClusterClaimPhase is where a claim is in its life.
