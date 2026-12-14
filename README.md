@@ -19,8 +19,10 @@ and why the operator mints every certificate
 ([ADR 0002](docs/adr/0002-the-operator-mints-every-certificate.md)).
 What a cluster pod image must do is in
 [the cluster pod image contract](docs/cluster-pod-image-contract.md),
-and how a Platform administrator writes a cluster pool is in
-[Writing a cluster pool](docs/writing-a-cluster-pool.md).
+how a Platform administrator writes a cluster pool is in
+[Writing a cluster pool](docs/writing-a-cluster-pool.md), and how a
+cluster claim is bound and what its Secret holds is in
+[Cluster claims and their Secrets](docs/cluster-claims.md).
 
 ## Repository layout
 
@@ -110,12 +112,25 @@ The chart installs, in the release's namespace, the operator's
 Deployment, one replica with leader election, its ServiceAccount and a
 Role for its Lease, and binds it the generated ClusterRole, and the
 generated Role in the cluster pods' namespace, which lets it manage the
-cluster pods, their Services, NetworkPolicies and Secrets there alone. It
-also creates the cluster pods' namespace, `cluster-pool-pods` unless
-`clusterPods.namespace` names another, labelled
+cluster pods, their Services, NetworkPolicies and Secrets there alone.
+The ClusterRole also lets it read and create Secrets in any namespace,
+since it writes each claim's Secret in the claim's workshop namespace,
+which is not known in advance.
+
+The chart also creates the cluster pods' namespace, `cluster-pool-pods`
+unless `clusterPods.namespace` names another, labelled
 `pod-security.kubernetes.io/enforce: privileged`, since every cluster
 pod is privileged. That namespace must differ from the release's, and
 the chart refuses to install otherwise.
+
+Educates' session manager creates a Workshop's session objects as
+itself, so the chart installs a ClusterRole, labelled
+`rbac.educates.dev/extends-workshop-permissions: "true"`, that lets it
+create, read and delete ClusterClaims and nothing else. Educates
+aggregates every ClusterRole with that label into its session manager's,
+so a Workshop can declare its claim among its session objects with no
+RBAC of its own. On a cluster without Educates the ClusterRole grants
+nothing.
 
 Check that the operator runs and holds its Lease, and that the cluster
 pods' namespace is privileged:

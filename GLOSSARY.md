@@ -93,6 +93,13 @@ session object named after the session, in its workshop namespace. A
 ClusterClaim resource is one.
 _Avoid_: cluster request, reservation
 
+**Claim's Secret**:
+The Secret `<claim name>-cluster` that the operator writes in a cluster
+claim's namespace once its cluster pod is ready, owned by the claim. It
+holds what the claimant's session needs to use its cluster: a kubeconfig
+for the kind cluster, the Docker client's certificates and `DOCKER_HOST`.
+_Avoid_: cluster Secret, session Secret, credentials
+
 **Claimant**:
 The session that holds a cluster claim. Its workshop pod is the only pod
 a bound cluster pod admits.

@@ -66,6 +66,11 @@ pool whose maximum is below its warm count, and a change that would make
 it so. When claimed pods fill so much of the maximum that the pool cannot
 keep its warm count, it keeps what fits and starts no more.
 
+A claim that finds no unclaimed pod gets a new one while the pool is
+below its maximum, and otherwise waits with `PoolFull` until a pod frees.
+How a claim is bound is in
+[Cluster claims and their Secrets](cluster-claims.md).
+
 Raising `warm` or `maximum` starts the cluster pods the pool lacks at
 once.
 
@@ -150,7 +155,8 @@ For each cluster pod, in the cluster pods' namespace, the operator makes:
 - **a Service of the pod's name**, for its Docker and API server ports,
   through which the claimant reaches it;
 - **a NetworkPolicy of the pod's name**, which admits nothing while the
-  pod is unclaimed;
+  pod is unclaimed, and once it is claimed admits its claimant's workshop
+  pod alone, on the Docker and API server ports;
 - **two Secrets**: the one the pod mounts, with Docker's server
   certificate and the kind cluster's CA, and one holding the keys of the
   pod's two CAs, which only the operator reads.
@@ -170,7 +176,8 @@ kubectl get pods,services,networkpolicies,secrets \
 ```
 
 A claimed cluster pod also carries labels naming its claim's namespace,
-name and UID.
+name and UID, `clusterpool.operators.educates.dev/claim-namespace`,
+`claim-name` and `claim-uid`, which record its binding.
 
 ## Following a pool
 
