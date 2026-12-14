@@ -1,0 +1,7 @@
+# Images loaded into the cluster pod's Docker before the kind cluster is
+# created, one reference per line. build.sh pulls each for every platform it
+# builds for and saves them into preload/<os>-<arch>/docker-images.tar.
+
+# The kind cluster's node: kind v0.33.0's image for Kubernetes 1.35, which
+# the entrypoint names in CLUSTER_POD_KIND_NODE_IMAGE.
+docker.io/kindest/node:v1.35.0

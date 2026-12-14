@@ -1,0 +1,141 @@
+#!/bin/bash
+
+# The entrypoint of a cluster pod. In order, it starts Docker, listening on
+# its port with TLS verified against the CA it is given; loads the preloaded
+# images; creates the kind cluster, whose API server presents a certificate
+# signed by the CA it is given and naming the pod's Service; and writes the
+# ready marker. It then lives as long as Docker does.
+#
+# What the pod is given, as environment variables, all required:
+#
+#   CLUSTER_POD_SERVICE_DNS_NAME  the DNS name of the pod's Service
+#   CLUSTER_POD_CLUSTER_NAME      the kind cluster's name
+#   CLUSTER_POD_DOCKER_PORT       Docker's TLS port
+#   CLUSTER_POD_API_SERVER_PORT   the kind API server's port
+#
+# and a Secret mounted at /etc/cluster-pod/certs holding docker-ca.pem,
+# docker-server-cert.pem, docker-server-key.pem, kind-ca.crt and
+# kind-ca.key. Docker's data root is /var/lib/docker, where the pod mounts
+# its emptyDir.
+
+set -euo pipefail
+
+SERVICE_DNS_NAME=${CLUSTER_POD_SERVICE_DNS_NAME:?must be the DNS name of the pod Service}
+CLUSTER_NAME=${CLUSTER_POD_CLUSTER_NAME:?must be the kind cluster name}
+DOCKER_PORT=${CLUSTER_POD_DOCKER_PORT:?must be the Docker port}
+API_SERVER_PORT=${CLUSTER_POD_API_SERVER_PORT:?must be the API server port}
+CERTS_DIR=/etc/cluster-pod/certs
+
+# Docker's own networks, away from those the pod must still reach: Docker
+# Desktop's bridge, 172.17.0.0/16, and the kind network of the Educates
+# local cluster, 172.18.0.0/16, where its registry and mirrors are; and the
+# Service and pod ranges, 10.96.0.0/16 and 10.244.0.0/16, of both the outer
+# cluster and the kind cluster. The MTU is the one Educates gives a session's
+# Docker.
+DOCKER_BRIDGE_IP=${CLUSTER_POD_DOCKER_BRIDGE_IP:-10.219.0.1/24}
+DOCKER_ADDRESS_POOL=${CLUSTER_POD_DOCKER_ADDRESS_POOL:-base=10.220.0.0/16,size=24}
+DOCKER_MTU=${CLUSTER_POD_DOCKER_MTU:-1400}
+
+KIND_NODE_IMAGE=${CLUSTER_POD_KIND_NODE_IMAGE:-docker.io/kindest/node:v1.35.0}
+
+LIB_DIR=/usr/local/lib/cluster-pod
+PRELOAD_DIR=/opt/cluster-pod/preload
+STATE_DIR=/run/cluster-pod
+WORK_DIR=/var/lib/cluster-pod
+READY_MARKER=$STATE_DIR/ready
+DOCKERD_LOG=/var/log/dockerd.log
+
+export KUBECONFIG=$STATE_DIR/kubeconfig
+
+log() {
+    printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*"
+}
+
+# Records that a phase begins, in the log and, with the time in seconds
+# since the epoch, in $STATE_DIR/phases.
+phase() {
+    printf '%s %s\n' "$1" "$EPOCHREALTIME" >> "$STATE_DIR/phases"
+    log "phase $1"
+}
+
+mkdir -p "$STATE_DIR" "$WORK_DIR"
+rm -f "$READY_MARKER" "$STATE_DIR/phases"
+phase start
+
+phase docker
+dind dockerd \
+    --host=unix:///var/run/docker.sock \
+    --host="tcp://0.0.0.0:$DOCKER_PORT" \
+    --tlsverify \
+    --tlscacert="$CERTS_DIR/docker-ca.pem" \
+    --tlscert="$CERTS_DIR/docker-server-cert.pem" \
+    --tlskey="$CERTS_DIR/docker-server-key.pem" \
+    --data-root=/var/lib/docker \
+    --mtu="$DOCKER_MTU" \
+    --bip="$DOCKER_BRIDGE_IP" \
+    --default-address-pool="$DOCKER_ADDRESS_POOL" \
+    > "$DOCKERD_LOG" 2>&1 &
+DOCKERD_PID=$!
+
+stopping=
+trap 'stopping=1; log "Stopping Docker."; kill -TERM "$DOCKERD_PID" 2> /dev/null || :' TERM INT
+
+until docker version > /dev/null 2>&1; do
+    if ! kill -0 "$DOCKERD_PID" 2> /dev/null; then
+        log "Docker stopped as it started. Its log:" >&2
+        cat "$DOCKERD_LOG" >&2
+        exit 1
+    fi
+    sleep 0.2
+done
+log "Docker $(docker version --format '{{.Server.Version}}') answers."
+
+phase load-images
+for archive in "$PRELOAD_DIR"/docker/*.tar; do
+    [ -f "$archive" ] || continue
+    docker load --quiet --input "$archive" > /dev/null
+done
+
+# kubeadm keeps a CA it finds in /etc/kubernetes/pki rather than generating
+# one, so the first node mounts the given CA there. The API server listens
+# on the pod's interfaces, on its port, with the Service's DNS name in its
+# certificate: a merge patch, which matches ClusterConfiguration whatever
+# kubeadm API version kind renders, applied after the image's own patches.
+phase create-cluster
+mkdir -p "$WORK_DIR/kind-pki"
+install -m 0644 "$CERTS_DIR/kind-ca.crt" "$WORK_DIR/kind-pki/ca.crt"
+install -m 0600 "$CERTS_DIR/kind-ca.key" "$WORK_DIR/kind-pki/ca.key"
+if [ "$(yq '.nodes[0].role' "$LIB_DIR/kind-config.yaml")" != control-plane ]; then
+    log "The first node of $LIB_DIR/kind-config.yaml must be a control plane." >&2
+    exit 1
+fi
+CLUSTER_NAME=$CLUSTER_NAME API_SERVER_PORT=$API_SERVER_PORT PKI_DIR=$WORK_DIR/kind-pki \
+SANS_PATCH="kind: ClusterConfiguration
+apiServer:
+  certSANs:
+  - localhost
+  - 127.0.0.1
+  - $SERVICE_DNS_NAME
+" yq '
+    .name = strenv(CLUSTER_NAME)
+    | .networking.apiServerAddress = "0.0.0.0"
+    | .networking.apiServerPort = env(API_SERVER_PORT)
+    | .kubeadmConfigPatches += [strenv(SANS_PATCH)]
+    | .nodes[0].extraMounts += [
+        {"hostPath": strenv(PKI_DIR) + "/ca.crt", "containerPath": "/etc/kubernetes/pki/ca.crt", "readOnly": true},
+        {"hostPath": strenv(PKI_DIR) + "/ca.key", "containerPath": "/etc/kubernetes/pki/ca.key", "readOnly": true}
+      ]
+' "$LIB_DIR/kind-config.yaml" > "$WORK_DIR/kind-config.yaml"
+kind create cluster --config "$WORK_DIR/kind-config.yaml" --image "$KIND_NODE_IMAGE" --wait 5m
+kubectl config set-cluster "kind-$CLUSTER_NAME" --server="https://127.0.0.1:$API_SERVER_PORT" > /dev/null
+
+phase ready
+touch "$READY_MARKER"
+while kill -0 "$DOCKERD_PID" 2> /dev/null; do
+    wait "$DOCKERD_PID" || :
+done
+if [ -z "$stopping" ]; then
+    log "Docker stopped. The end of its log:" >&2
+    tail -n 50 "$DOCKERD_LOG" >&2
+    exit 1
+fi
