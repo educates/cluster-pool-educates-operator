@@ -89,9 +89,9 @@ lint: golangci-lint ## Run golangci-lint.
 	"$(GOLANGCI_LINT)" run
 
 .PHONY: test
-test: manifests generate fmt vet setup-envtest ## Run the envtest suite.
+test: manifests generate fmt vet setup-envtest ## Run the envtest suite, without the end-to-end suite.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" \
-		go test ./... -coverprofile cover.out
+		go test $$(go list ./... | grep -v /test/e2e) -coverprofile cover.out
 
 .PHONY: build
 build: manifests generate fmt vet ## Build the manager binary.
@@ -129,6 +129,77 @@ vendor-educates-crds: ## Re-pull Educates' WorkshopEnvironment and WorkshopSessi
 		} > "$(EDUCATES_CRD_DIR)/$$kind.yaml"; \
 	done; \
 	echo "Refreshed $(EDUCATES_CRD_DIR) from $(EDUCATES_REPOSITORY)@$(EDUCATES_REF): review the diff before committing."
+
+##@ End-to-end
+
+# The end-to-end suite runs on a kind cluster of its own, whose kubeconfig
+# is a file of its own: nothing here reads or writes the default kubeconfig
+# or changes its current context.
+E2E_CLUSTER ?= cluster-pool-e2e
+E2E_KUBECONFIG ?= $(LOCALBIN)/e2e/kubeconfig
+# The images the suite runs, built for the host's platform and loaded into
+# the kind cluster by kind, never pushed.
+E2E_OPERATOR_IMG ?= cluster-pool/operator:e2e
+E2E_CLUSTER_POD_IMG ?= cluster-pool/base-cluster-pod:e2e
+# 1 keeps the kind cluster once make e2e ends, passed or failed, for a look
+# or for make test-e2e to run the suite again. Otherwise make e2e deletes it.
+E2E_KEEP_CLUSTER ?= 0
+
+.PHONY: e2e
+e2e: ## Create the e2e kind cluster, load the images, install Educates' two CRDs and the chart, run the suite, and delete the cluster unless E2E_KEEP_CLUSTER=1.
+	@status=0; \
+	$(MAKE) e2e-cluster e2e-images e2e-deploy test-e2e || status=$$?; \
+	if [ "$(E2E_KEEP_CLUSTER)" = 1 ]; then \
+		echo "Kept the kind cluster $(E2E_CLUSTER), whose kubeconfig is $(E2E_KUBECONFIG); make e2e-cluster-delete deletes it."; \
+	else \
+		$(MAKE) e2e-cluster-delete; \
+	fi; \
+	exit $$status
+
+.PHONY: e2e-cluster
+e2e-cluster: ## Create the e2e kind cluster, unless it exists, and write its kubeconfig.
+	@[ -n "$(E2E_KUBECONFIG)" ] || { echo "ERROR: E2E_KUBECONFIG names no file." >&2; exit 1; }
+	@mkdir -p "$(dir $(E2E_KUBECONFIG))"
+	@if kind get clusters 2> /dev/null | grep -qx "$(E2E_CLUSTER)"; then \
+		echo "The kind cluster $(E2E_CLUSTER) exists."; \
+		kind export kubeconfig --name "$(E2E_CLUSTER)" --kubeconfig "$(E2E_KUBECONFIG)"; \
+	else \
+		kind create cluster --name "$(E2E_CLUSTER)" --kubeconfig "$(E2E_KUBECONFIG)" --wait 2m; \
+	fi
+
+.PHONY: e2e-images
+e2e-images: ## Build the operator and base cluster pod images for the host's platform and load them into the e2e cluster.
+	$(MAKE) docker-build IMG="$(E2E_OPERATOR_IMG)"
+	IMAGE="$(E2E_CLUSTER_POD_IMG)" PUSH=0 images/base-cluster-pod/build.sh
+	kind load docker-image --name "$(E2E_CLUSTER)" "$(E2E_OPERATOR_IMG)" "$(E2E_CLUSTER_POD_IMG)"
+
+.PHONY: e2e-deploy
+e2e-deploy: ## Install Educates' two CRDs and the chart, with the loaded operator image, in the e2e cluster.
+	@[ -n "$(E2E_KUBECONFIG)" ] || { echo "ERROR: E2E_KUBECONFIG names no file." >&2; exit 1; }
+	@# Educates' WorkshopEnvironment and WorkshopSession CRDs, not Educates:
+	@# the suite makes the objects Educates would. The operator reads them,
+	@# so they go first.
+	kubectl --kubeconfig "$(E2E_KUBECONFIG)" apply --server-side \
+		$(foreach kind,$(EDUCATES_CRD_KINDS),--filename "$(EDUCATES_CRD_DIR)/$(kind).yaml")
+	kubectl --kubeconfig "$(E2E_KUBECONFIG)" wait --for=condition=Established --timeout=1m \
+		$(foreach kind,$(EDUCATES_CRD_KINDS),crd/$(kind)s.training.educates.dev)
+	helm upgrade --install cluster-pool "$(CHART_DIR)" --kubeconfig "$(E2E_KUBECONFIG)" \
+		--namespace cluster-pool-system --create-namespace \
+		--set image.repository="$(firstword $(subst :, ,$(E2E_OPERATOR_IMG)))" \
+		--set image.tag="$(lastword $(subst :, ,$(E2E_OPERATOR_IMG)))" \
+		--set image.pullPolicy=Never \
+		--wait --timeout 5m
+
+.PHONY: e2e-cluster-delete
+e2e-cluster-delete: ## Delete the e2e kind cluster and its kubeconfig.
+	@[ -n "$(E2E_KUBECONFIG)" ] || { echo "ERROR: E2E_KUBECONFIG names no file." >&2; exit 1; }
+	kind delete cluster --name "$(E2E_CLUSTER)" --kubeconfig "$(E2E_KUBECONFIG)"
+	rm -f "$(E2E_KUBECONFIG)"
+
+.PHONY: test-e2e
+test-e2e: ## Run the end-to-end suite on the e2e cluster, which make e2e stands up.
+	E2E_KUBECONFIG="$(E2E_KUBECONFIG)" E2E_CLUSTER_POD_IMAGE="$(E2E_CLUSTER_POD_IMG)" \
+		go test ./test/e2e/... -count=1 -timeout 30m -v -ginkgo.v
 
 ##@ Build
 
