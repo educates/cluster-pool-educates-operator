@@ -115,6 +115,62 @@ var _ = Describe("A ClusterClaim whose cluster pod fails", func() {
 	})
 })
 
+var _ = Describe("Deleting a ClusterPool", func() {
+	var stopManager func()
+
+	BeforeEach(func() {
+		stopManager = startManager()
+	})
+
+	AfterEach(func() {
+		stopManager()
+		cleanup()
+	})
+
+	It("deletes its cluster pods, claimed ones included, and leaves their claims Failed", func() {
+		pool := newPool("deleted", 1, 3)
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		ready := newClaim("lab-kagent-w01-deleted-1", pool.Name)
+		Expect(k8sClient.Create(ctx, ready)).To(Succeed())
+		readyPod := eventuallyBoundClusterPod(ready)
+		markReady(readyPod)
+		eventuallyClaimSecret(ready)
+		starting := newClaim("lab-kagent-w01-deleted-2", pool.Name)
+		Expect(k8sClient.Create(ctx, starting)).To(Succeed())
+		startingPod := eventuallyBoundClusterPod(starting)
+		Eventually(func(g Gomega) {
+			g.Expect(getClaim(g, ready).Status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimReady))
+			g.Expect(getClaim(g, starting).Status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimBound))
+		}, pollTimeout, pollInterval).Should(Succeed())
+		pods := eventuallyClusterPods(pool, 3)
+
+		// The pool owns every one of its cluster pods, so the garbage
+		// collector deletes them with it. envtest runs none, so the test
+		// deletes them as it would.
+		Expect(k8sClient.Delete(ctx, pool)).To(Succeed())
+		for i := range pods {
+			Expect(isControlledBy(&pods[i], pool.UID)).To(BeTrue(), pods[i].Name)
+			Expect(k8sClient.Delete(ctx, &pods[i])).To(Succeed())
+		}
+
+		eventuallyFailed(ready, "PoolDeleted", readyPod.Name)
+		eventuallyFailed(starting, "PoolDeleted", startingPod.Name)
+		for _, claim := range []*clusterpoolv1alpha1.ClusterClaim{ready, starting} {
+			Eventually(func() []claimEvent {
+				return claimEvents(claim)
+			}, pollTimeout, pollInterval).Should(ContainElement(
+				claimEvent{Type: corev1.EventTypeWarning, Reason: "PoolDeleted", ClusterPod: getClaim(Default, claim).Status.ClusterPod}))
+		}
+
+		// A pool of the same name, made again, gives them nothing.
+		Expect(k8sClient.Create(ctx, newPool("deleted", 1, 3))).To(Succeed())
+		Consistently(func(g Gomega) {
+			g.Expect(boundClusterPods(ready)).To(BeEmpty())
+			g.Expect(boundClusterPods(starting)).To(BeEmpty())
+		}, 2*time.Second, pollInterval).Should(Succeed())
+	})
+})
+
 // eventuallyFailed waits until a claim is Failed for a reason, naming the
 // cluster pod it lost, its Bound and Ready conditions false for that
 // reason.

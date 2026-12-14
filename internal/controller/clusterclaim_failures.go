@@ -30,20 +30,41 @@ type claimFailure struct {
 // returns nil when the claim may bind one: it never had one, or the one it
 // had went before the claim was ready. A claim whose Secret is written had
 // a ready cluster pod, and its claimant may already hold the Secret's
-// credentials, which are for that pod alone.
+// credentials, which are for that pod alone. A claim whose pool went took
+// its cluster pod with it, ready or not.
 func (r *ClusterClaimReconciler) lostClusterPod(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) (*claimFailure, error) {
 	secret, err := r.claimSecretOf(ctx, claim)
-	if err != nil || secret == nil {
+	if err != nil {
 		return nil, err
 	}
-	lost := secret.Labels[clusterpoolv1alpha1.LabelClusterPod]
-	return &claimFailure{
-		reason: clusterpoolv1alpha1.ReasonClusterPodFailed,
-		message: fmt.Sprintf("Cluster pod %s failed after the claim was ready. The claim binds no other: "+
-			"its claimant holds credentials for that pod alone, so only a new session repairs it.", lost),
-		clusterPod: lost,
-		secretName: secret.Name,
-	}, nil
+	failure := &claimFailure{clusterPod: claim.Status.ClusterPod}
+	if secret != nil {
+		failure.clusterPod, failure.secretName = secret.Labels[clusterpoolv1alpha1.LabelClusterPod], secret.Name
+	}
+	if failure.clusterPod == "" {
+		return nil, nil
+	}
+
+	// The pool is read from the API server: the garbage collector deletes a
+	// pool's cluster pods once the pool is gone, which the cache may not
+	// show yet.
+	pool := &clusterpoolv1alpha1.ClusterPool{}
+	err = r.APIReader.Get(ctx, types.NamespacedName{Name: claim.Spec.Pool}, pool)
+	switch {
+	case apierrors.IsNotFound(err) || err == nil && !pool.DeletionTimestamp.IsZero():
+		failure.reason = clusterpoolv1alpha1.ReasonPoolDeleted
+		failure.message = fmt.Sprintf("The cluster pool %s was deleted, and its cluster pod %s with it. "+
+			"The claim binds no other.", claim.Spec.Pool, failure.clusterPod)
+	case err != nil:
+		return nil, err
+	case secret != nil:
+		failure.reason = clusterpoolv1alpha1.ReasonClusterPodFailed
+		failure.message = fmt.Sprintf("Cluster pod %s failed after the claim was ready. The claim binds no other: "+
+			"its claimant holds credentials for that pod alone, so only a new session repairs it.", failure.clusterPod)
+	default:
+		return nil, nil
+	}
+	return failure, nil
 }
 
 // claimSecretOf returns a claim's Secret, or nil when it has none.

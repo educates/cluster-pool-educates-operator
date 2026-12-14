@@ -85,6 +85,9 @@ const (
 	// on a claim whose cluster pod failed before it was ready, which binds
 	// another.
 	ReasonClusterPodFailed = "ClusterPodFailed"
+	// ReasonPoolDeleted: the claim's pool was deleted, and the claim's
+	// cluster pod with it, so the claim is Failed.
+	ReasonPoolDeleted = "PoolDeleted"
 )
 
 // ClusterClaim is a session's request for a cluster pod from one cluster
