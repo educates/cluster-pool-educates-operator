@@ -113,6 +113,72 @@ var _ = Describe("Replacing a pool's cluster pods", func() {
 			)))
 		})
 	})
+
+	Describe("a change to the pool's template", func() {
+		It("replaces the unclaimed cluster pods and leaves the claimed ones running", func() {
+			pool := newPool("rolled", 2, 3)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			eventuallyClusterPods(pool, 2)
+
+			claim := newClaim("lab-kagent-w01-rolled", pool.Name)
+			Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+			claimed := eventuallyBoundClusterPod(claim)
+			old := unclaimedOf(eventuallyClusterPods(pool, 3))
+			Expect(old).To(HaveLen(2))
+
+			pool = getPool(pool.Name)
+			pool.Spec.Template.Image = "registry.example/cluster-pod:v2"
+			pool.Spec.Template.DockerStorage.SizeLimit = *quantity("16Gi")
+			Expect(k8sClient.Update(ctx, pool)).To(Succeed())
+
+			var replacements []*corev1.Pod
+			Eventually(func(g Gomega) {
+				pods := clusterPodsOf(pool)
+				g.Expect(pods).To(HaveLen(3))
+				replacements = unclaimedOf(pods)
+				g.Expect(replacements).To(HaveLen(2))
+				for _, pod := range replacements {
+					g.Expect(pod.Name).NotTo(BeElementOf(old[0].Name, old[1].Name))
+				}
+			}, pollTimeout, pollInterval).Should(Succeed())
+			for _, pod := range replacements {
+				Expect(pod.Spec.Containers[0].Image).To(Equal("registry.example/cluster-pod:v2"))
+				Expect(volumeMountedAt(pod, "/var/lib/docker").EmptyDir.SizeLimit.String()).To(Equal("16Gi"))
+			}
+
+			// The claimed pod runs on, as it was, bound to its claim.
+			Consistently(func(g Gomega) {
+				g.Expect(boundClusterPods(claim)).To(ConsistOf(SatisfyAll(
+					HaveField("Name", claimed.Name),
+					HaveField("UID", claimed.UID),
+					HaveField("Spec.Containers", ContainElement(HaveField("Image", "registry.example/cluster-pod:v1"))),
+				)))
+			}, 2*time.Second, pollInterval).Should(Succeed())
+			consistentlyClusterPods(pool, 3)
+
+			// The pool records which template made each pod.
+			hash := "clusterpool.operators.educates.dev/template-hash"
+			Expect(replacements[0].Labels).To(HaveKey(hash))
+			Expect(replacements[1].Labels[hash]).To(Equal(replacements[0].Labels[hash]))
+			Expect(claimed.Labels[hash]).NotTo(BeEmpty())
+			Expect(claimed.Labels[hash]).NotTo(Equal(replacements[0].Labels[hash]))
+		})
+
+		It("is the only change that replaces cluster pods", func() {
+			pool := newPool("unrolled", 1, 2)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			pod := eventuallyClusterPods(pool, 1)[0]
+
+			pool = getPool(pool.Name)
+			pool.Spec.Maximum = 3
+			pool.Spec.StartupTimeout = &metav1.Duration{Duration: 20 * time.Minute}
+			Expect(k8sClient.Update(ctx, pool)).To(Succeed())
+
+			Consistently(func() []string {
+				return podNames(clusterPodsOf(pool))
+			}, 2*time.Second, pollInterval).Should(Equal([]string{pod.Name}))
+		})
+	})
 })
 
 // markExited stands in for the kubelet when a cluster pod's container

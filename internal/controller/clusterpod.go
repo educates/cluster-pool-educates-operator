@@ -51,11 +51,13 @@ func clusterPodName(pool *clusterpoolv1alpha1.ClusterPool) string {
 // pods' namespace, owned by the pool.
 func clusterPod(pool *clusterpoolv1alpha1.ClusterPool, name, namespace string) *corev1.Pod {
 	template := pool.Spec.Template
+	labels := clusterPodLabels(pool.Name, name)
+	labels[clusterpoolv1alpha1.LabelTemplateHash] = templateHash(template)
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            name,
 			Namespace:       namespace,
-			Labels:          clusterPodLabels(pool.Name, name),
+			Labels:          labels,
 			OwnerReferences: []metav1.OwnerReference{poolOwnerReference(pool)},
 		},
 		Spec: corev1.PodSpec{

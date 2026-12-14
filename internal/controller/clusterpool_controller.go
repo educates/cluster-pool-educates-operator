@@ -64,9 +64,9 @@ func (r *ClusterPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 
-	// Failed pods go, and starting ones are looked at again once they
-	// pass the startup timeout.
-	pods, untilTimeout, err := r.deleteFailed(ctx, pool, pods)
+	// The pods the pool no longer keeps go, and starting ones are looked at
+	// again once they pass the startup timeout.
+	pods, untilTimeout, err := r.retire(ctx, pool, pods)
 	if err != nil {
 		return ctrl.Result{}, err
 	}

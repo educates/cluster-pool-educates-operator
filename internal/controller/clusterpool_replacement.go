@@ -2,7 +2,10 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"hash/fnv"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +20,59 @@ import (
 // reasonClusterPodFailed is the reason of the event on a pool when one of
 // its cluster pods fails, and is deleted for it.
 const reasonClusterPodFailed = "ClusterPodFailed"
+
+// retire deletes the cluster pods a pool no longer keeps: those that
+// failed, claimed ones included, and unclaimed ones of an older template.
+// It returns the pods left, and how long until the next of them passes the
+// pool's startup timeout, or zero when none is starting.
+func (r *ClusterPoolReconciler) retire(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
+	pods []corev1.Pod) ([]corev1.Pod, time.Duration, error) {
+	pods, untilTimeout, err := r.deleteFailed(ctx, pool, pods)
+	if err != nil {
+		return nil, 0, err
+	}
+	pods, err = r.deleteOutdated(ctx, pool, pods)
+	if err != nil {
+		return nil, 0, err
+	}
+	return pods, untilTimeout, nil
+}
+
+// deleteOutdated deletes a pool's unclaimed cluster pods of an older
+// template, so the pool replaces them with pods of its current one. A
+// claimed pod runs on until its claim releases it.
+func (r *ClusterPoolReconciler) deleteOutdated(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
+	pods []corev1.Pod) ([]corev1.Pod, error) {
+	current := templateHash(pool.Spec.Template)
+	var left []corev1.Pod
+	for i := range pods {
+		pod := &pods[i]
+		if isClaimed(pod) || pod.Labels[clusterpoolv1alpha1.LabelTemplateHash] == current {
+			left = append(left, *pod)
+			continue
+		}
+		deleted, err := r.pods.deleteUnchanged(ctx, pod)
+		if err != nil {
+			return nil, err
+		}
+		if !deleted {
+			left = append(left, *pod)
+			continue
+		}
+		logf.FromContext(ctx).Info("deleted a cluster pod of an older template", "pod", pod.Name)
+	}
+	return left, nil
+}
+
+// templateHash returns a hash of a cluster pod template, which tells the
+// pods of one template from those of another.
+func templateHash(template clusterpoolv1alpha1.ClusterPodTemplate) string {
+	// A template always encodes: it was decoded from JSON.
+	encoded, _ := json.Marshal(template)
+	hash := fnv.New64a()
+	_, _ = hash.Write(encoded)
+	return strconv.FormatUint(hash.Sum64(), 36)
+}
 
 // deleteFailed deletes a pool's cluster pods that failed, claimed ones
 // included, with an event on the pool for each. It returns the pods left,

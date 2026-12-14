@@ -9,6 +9,11 @@ const (
 	// the cluster pod itself selects it alone.
 	LabelClusterPod = "clusterpool.operators.educates.dev/cluster-pod"
 
+	// LabelTemplateHash records on a cluster pod a hash of the cluster pod
+	// template that made it, so the pool tells the pods of its current
+	// template from those of an older one.
+	LabelTemplateHash = "clusterpool.operators.educates.dev/template-hash"
+
 	// AnnotationFirstReady records on a cluster pod when the operator first
 	// saw it ready, as an RFC 3339 time. A cluster pod with it has passed
 	// its start, so its pool's startup timeout no longer applies to it.
