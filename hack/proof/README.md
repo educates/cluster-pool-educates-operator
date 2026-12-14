@@ -6,7 +6,8 @@ They run B02 of the kagent labs from a copy of the Solo.io Site folder whose
 Workshops claim a cluster pod rather than run Docker of their own. The
 session scripts, `start-session.sh`, `keep-session.sh`,
 `run-instructions.sh` and `end-session.sh`, also drive the sessions whose
-claims the operator binds.
+claims the operator binds, as
+[validating the kagent labs](../../docs/validation/kagent-labs.md) does.
 
 They need bash 5 (Homebrew's on macOS), `kubectl` with the context of an
 Educates local cluster, `kind-educates` unless `CONTEXT` names another,

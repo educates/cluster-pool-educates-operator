@@ -37,7 +37,7 @@ training portal that hosts it, is in
 | `internal/pki/` | The CAs and certificates the operator mints for cluster pods |
 | `charts/cluster-pool-educates-operator/` | The Helm chart, the only way to install the operator, with the generated CRDs and RBAC |
 | `images/` | The cluster pod images |
-| `hack/proof/` | Scripts that do by hand, on a local cluster, what the operator does |
+| `hack/proof/` | Scripts that do by hand, on a local cluster, what the operator does, and drive the sessions that validate the kagent labs |
 | `test/e2e/` | The end-to-end suite, run on a kind cluster of its own |
 
 ## Requirements
@@ -151,6 +151,15 @@ make e2e-cluster-delete
 | `E2E_OPERATOR_IMG` | `cluster-pool/operator:e2e` | The operator image built and loaded |
 | `E2E_CLUSTER_POD_IMG` | `cluster-pool/base-cluster-pod:e2e` | The base cluster pod image built and loaded |
 | `E2E_KEEP_CLUSTER` | `0` | `1` keeps the cluster when `make e2e` ends |
+
+### The kagent labs
+
+The six kagent labs are checked by hand on an Educates local cluster,
+each from its unchanged instructions on a cluster pod the operator hands
+out, with a session waiting on a pool with no warm pod and on a full one,
+and a session's end freeing its cluster pod.
+[Validating the kagent labs on the operator](docs/validation/kagent-labs.md)
+gives the steps.
 
 ## Install
 
