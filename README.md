@@ -300,3 +300,8 @@ removed by hand:
 kubectl patch clusterclaim lab-kagent-w01-x7k2 --namespace lab-kagent-w01 \
   --type json --patch '[{"op": "remove", "path": "/metadata/finalizers"}]'
 ```
+
+## License
+
+The operator, its chart and the base cluster pod image are licensed under
+the Apache License, Version 2.0, in [LICENSE](LICENSE).
