@@ -23,9 +23,10 @@ import (
 const reasonClusterPodFailed = "ClusterPodFailed"
 
 // retire deletes the cluster pods a pool no longer keeps: those that
-// failed, claimed ones included, and unclaimed ones of an older template.
-// It returns the pods left, and how long until the next of them passes the
-// pool's startup timeout, or zero when none is starting.
+// failed, claimed ones included, and unclaimed ones of an older template
+// or past its warm count. It returns the pods left, and how long until the
+// next of them passes the pool's startup timeout, or zero when none is
+// starting.
 func (r *ClusterPoolReconciler) retire(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
 	pods []corev1.Pod) ([]corev1.Pod, time.Duration, error) {
 	pods, untilTimeout, err := r.deleteFailed(ctx, pool, pods)
@@ -39,81 +40,6 @@ func (r *ClusterPoolReconciler) retire(ctx context.Context, pool *clusterpoolv1a
 		return nil, 0, err
 	}
 	return pods, untilTimeout, nil
-}
-
-// deleteExcess deletes the unclaimed cluster pods a pool keeps past its
-// warm count, as when warm is lowered: the least ready first, so starting
-// pods go before ready ones, and the newest starting ones first.
-func (r *ClusterPoolReconciler) deleteExcess(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
-	pods []corev1.Pod) ([]corev1.Pod, error) {
-	var unclaimed []*corev1.Pod
-	for i := range pods {
-		if !isClaimed(&pods[i]) {
-			unclaimed = append(unclaimed, &pods[i])
-		}
-	}
-	excess := len(unclaimed) - int(pool.Spec.Warm)
-	if excess <= 0 {
-		return pods, nil
-	}
-	slices.SortFunc(unclaimed, func(a, b *corev1.Pod) int {
-		switch {
-		case nearerToReady(a, b):
-			return 1
-		case nearerToReady(b, a):
-			return -1
-		}
-		return 0
-	})
-
-	gone := map[string]bool{}
-	for _, pod := range unclaimed[:excess] {
-		deleted, err := r.pods.deleteUnchanged(ctx, pod)
-		if err != nil {
-			return nil, err
-		}
-		if deleted {
-			logf.FromContext(ctx).Info("deleted a cluster pod past the warm count", "pod", pod.Name)
-			gone[pod.Name] = true
-		}
-	}
-	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool { return gone[pod.Name] }), nil
-}
-
-// deleteOutdated deletes a pool's unclaimed cluster pods of an older
-// template, so the pool replaces them with pods of its current one. A
-// claimed pod runs on until its claim releases it.
-func (r *ClusterPoolReconciler) deleteOutdated(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
-	pods []corev1.Pod) ([]corev1.Pod, error) {
-	current := templateHash(pool.Spec.Template)
-	var left []corev1.Pod
-	for i := range pods {
-		pod := &pods[i]
-		if isClaimed(pod) || pod.Labels[clusterpoolv1alpha1.LabelTemplateHash] == current {
-			left = append(left, *pod)
-			continue
-		}
-		deleted, err := r.pods.deleteUnchanged(ctx, pod)
-		if err != nil {
-			return nil, err
-		}
-		if !deleted {
-			left = append(left, *pod)
-			continue
-		}
-		logf.FromContext(ctx).Info("deleted a cluster pod of an older template", "pod", pod.Name)
-	}
-	return left, nil
-}
-
-// templateHash returns a hash of a cluster pod template, which tells the
-// pods of one template from those of another.
-func templateHash(template clusterpoolv1alpha1.ClusterPodTemplate) string {
-	// A template always encodes: it was decoded from JSON.
-	encoded, _ := json.Marshal(template)
-	hash := fnv.New64a()
-	_, _ = hash.Write(encoded)
-	return strconv.FormatUint(hash.Sum64(), 36)
 }
 
 // deleteFailed deletes a pool's cluster pods that failed, claimed ones
@@ -181,7 +107,10 @@ func hasEnded(pod *corev1.Pod) bool {
 // code and the termination message the image wrote.
 func endMessage(pod *corev1.Pod) string {
 	if pod.Status.Reason != "" {
-		return fmt.Sprintf("Cluster pod %s ended: %s: %s", pod.Name, pod.Status.Reason, pod.Status.Message)
+		if message := strings.TrimSpace(pod.Status.Message); message != "" {
+			return fmt.Sprintf("Cluster pod %s ended: %s: %s", pod.Name, pod.Status.Reason, message)
+		}
+		return fmt.Sprintf("Cluster pod %s ended: %s.", pod.Name, pod.Status.Reason)
 	}
 	for _, status := range pod.Status.ContainerStatuses {
 		terminated := status.State.Terminated
@@ -218,6 +147,81 @@ func (c *clusterPods) recordFirstReady(ctx context.Context, pod *corev1.Pod, now
 		return fmt.Errorf("record that the cluster pod %s was ready: %w", pod.Name, err)
 	}
 	return nil
+}
+
+// deleteOutdated deletes a pool's unclaimed cluster pods of an older
+// template, so the pool replaces them with pods of its current one. A
+// claimed pod runs on until its claim releases it.
+func (r *ClusterPoolReconciler) deleteOutdated(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
+	pods []corev1.Pod) ([]corev1.Pod, error) {
+	current := templateHash(pool.Spec.Template)
+	var left []corev1.Pod
+	for i := range pods {
+		pod := &pods[i]
+		if isClaimed(pod) || pod.Labels[clusterpoolv1alpha1.LabelTemplateHash] == current {
+			left = append(left, *pod)
+			continue
+		}
+		deleted, err := r.pods.deleteUnchanged(ctx, pod)
+		if err != nil {
+			return nil, err
+		}
+		if !deleted {
+			left = append(left, *pod)
+			continue
+		}
+		logf.FromContext(ctx).Info("deleted a cluster pod of an older template", "pod", pod.Name)
+	}
+	return left, nil
+}
+
+// templateHash returns a hash of a cluster pod template, which tells the
+// pods of one template from those of another.
+func templateHash(template clusterpoolv1alpha1.ClusterPodTemplate) string {
+	// A template always encodes: it was decoded from JSON.
+	encoded, _ := json.Marshal(template)
+	hash := fnv.New64a()
+	_, _ = hash.Write(encoded)
+	return strconv.FormatUint(hash.Sum64(), 36)
+}
+
+// deleteExcess deletes the unclaimed cluster pods a pool keeps past its
+// warm count, as when warm is lowered: the least ready first, so starting
+// pods go before ready ones, and the newest starting ones first.
+func (r *ClusterPoolReconciler) deleteExcess(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
+	pods []corev1.Pod) ([]corev1.Pod, error) {
+	var unclaimed []*corev1.Pod
+	for i := range pods {
+		if !isClaimed(&pods[i]) {
+			unclaimed = append(unclaimed, &pods[i])
+		}
+	}
+	excess := len(unclaimed) - int(pool.Spec.Warm)
+	if excess <= 0 {
+		return pods, nil
+	}
+	slices.SortFunc(unclaimed, func(a, b *corev1.Pod) int {
+		switch {
+		case nearerToReady(a, b):
+			return 1
+		case nearerToReady(b, a):
+			return -1
+		}
+		return 0
+	})
+
+	gone := map[string]bool{}
+	for _, pod := range unclaimed[:excess] {
+		deleted, err := r.pods.deleteUnchanged(ctx, pod)
+		if err != nil {
+			return nil, err
+		}
+		if deleted {
+			logf.FromContext(ctx).Info("deleted a cluster pod past the warm count", "pod", pod.Name)
+			gone[pod.Name] = true
+		}
+	}
+	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool { return gone[pod.Name] }), nil
 }
 
 // startupTimeout returns how long a pool's cluster pods have to become
