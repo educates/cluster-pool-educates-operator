@@ -10,6 +10,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// eventReportingController names the operator as the reporter of its
+// events.
+const eventReportingController = "clusterpool.operators.educates.dev/operator"
+
 // Options configures the operator's controllers.
 type Options struct {
 	// ClusterPodNamespace is the namespace the cluster pods run in, which
@@ -39,6 +43,7 @@ func SetupWithManager(mgr ctrl.Manager, options Options) error {
 	if err := (&ClusterPoolReconciler{
 		Client:              mgr.GetClient(),
 		APIReader:           mgr.GetAPIReader(),
+		Recorder:            mgr.GetEventRecorder(eventReportingController),
 		ClusterPodNamespace: options.ClusterPodNamespace,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the cluster pool controller: %w", err)

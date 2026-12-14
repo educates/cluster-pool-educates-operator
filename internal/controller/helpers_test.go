@@ -174,3 +174,8 @@ func consistentlyClusterPods(pool *clusterpoolv1alpha1.ClusterPool, count int) {
 		return clusterPodsOf(pool)
 	}, 2*time.Second, pollInterval).Should(HaveLen(count))
 }
+
+// clientKey returns an object's key.
+func clientKey(obj client.Object) types.NamespacedName {
+	return client.ObjectKeyFromObject(obj)
+}

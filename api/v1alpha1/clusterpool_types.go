@@ -117,6 +117,21 @@ type ClusterPoolStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
+// ConditionReady is a pool's condition that it has its warm count of warm
+// cluster pods.
+const ConditionReady = "Ready"
+
+// The reasons of a pool's Ready condition.
+const (
+	// ReasonWarm: every pod of the warm count is warm.
+	ReasonWarm = "Warm"
+	// ReasonStarting: pods of the warm count are still starting.
+	ReasonStarting = "Starting"
+	// ReasonAtMaximum: claimed pods fill so much of the maximum that the
+	// pool cannot keep its warm count.
+	ReasonAtMaximum = "AtMaximum"
+)
+
 // ClusterPool keeps the cluster pods of one kind of cluster, between a warm
 // count and a hard maximum.
 // +kubebuilder:object:root=true
