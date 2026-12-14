@@ -69,22 +69,24 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 
-	pod, err := r.pods.boundTo(ctx, claim)
+	// The cluster pod bound to the claim, binding one when none is. Losing a
+	// race for a pod, to another claim or to the pod's own change, leaves
+	// the claim to choose again among what is left. Each attempt first reads
+	// the claim's binding from the pods, so one that bound a pod before it
+	// failed is never followed by a second binding.
+	var pod *corev1.Pod
+	var unbound *metav1.Condition
+	err := retry.OnError(retry.DefaultRetry, lostRace, func() (err error) {
+		if pod, err = r.pods.boundTo(ctx, claim); pod != nil || err != nil {
+			return err
+		}
+		pod, unbound, err = r.bind(ctx, claim)
+		return err
+	})
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	var unbound *metav1.Condition
-	if pod == nil {
-		// Losing a race for a pod, to another claim or to the pod's own
-		// change, leaves the claim to choose again among what is left.
-		err := retry.OnError(retry.DefaultRetry, lostRace, func() (err error) {
-			pod, unbound, err = r.bind(ctx, claim)
-			return err
-		})
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-	}
+
 	var written bool
 	if pod != nil {
 		if err := r.pods.ensureNetworkPolicy(ctx, pod); err != nil {
@@ -104,12 +106,15 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) (*corev1.Pod, *metav1.Condition, error) {
 	pool := &clusterpoolv1alpha1.ClusterPool{}
 	err := r.Get(ctx, types.NamespacedName{Name: claim.Spec.Pool}, pool)
-	if apierrors.IsNotFound(err) || err == nil && !pool.DeletionTimestamp.IsZero() {
+	switch {
+	case apierrors.IsNotFound(err):
 		return nil, unboundCondition(clusterpoolv1alpha1.ReasonPoolNotFound,
 			fmt.Sprintf("The cluster pool %s does not exist.", claim.Spec.Pool)), nil
-	}
-	if err != nil {
+	case err != nil:
 		return nil, nil, err
+	case !pool.DeletionTimestamp.IsZero():
+		return nil, unboundCondition(clusterpoolv1alpha1.ReasonPoolNotFound,
+			fmt.Sprintf("The cluster pool %s is being deleted.", claim.Spec.Pool)), nil
 	}
 
 	pods, err := r.pods.ofPool(ctx, pool)

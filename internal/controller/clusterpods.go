@@ -162,9 +162,7 @@ func (c *clusterPods) boundTo(ctx context.Context, claim *clusterpoolv1alpha1.Cl
 // the pod changed since, and two claims never bind one pod.
 func (c *clusterPods) bind(ctx context.Context, pod *corev1.Pod, claim *clusterpoolv1alpha1.ClusterClaim) error {
 	patch := client.MergeFromWithOptions(pod.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	for key, value := range bindingLabels(claim) {
-		pod.Labels[key] = value
-	}
+	maps.Copy(pod.Labels, bindingLabels(claim))
 	return c.client.Patch(ctx, pod, patch)
 }
 
