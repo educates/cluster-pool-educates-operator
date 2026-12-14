@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -39,6 +40,8 @@ func main() {
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var clusterPodNamespace string
+	var releaseTimeout time.Duration
+	var sweepInterval time.Duration
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0",
 		"The address the metrics endpoint binds to. Use 0 to disable it.")
@@ -53,6 +56,10 @@ func main() {
 		"Enable HTTP/2 on the metrics server.")
 	flag.StringVar(&clusterPodNamespace, "cluster-pod-namespace", "",
 		"The namespace the cluster pods run in, which the chart creates. Required.")
+	flag.DurationVar(&releaseTimeout, "release-timeout", controller.DefaultReleaseTimeout,
+		"How long a cluster claim being deleted waits, at most, for its cluster pod to go before it goes anyway.")
+	flag.DurationVar(&sweepInterval, "sweep-interval", controller.DefaultSweepInterval,
+		"How often the claimed cluster pods whose cluster claim is gone are deleted.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -75,7 +82,17 @@ func main() {
 			"the operator needs the namespace its cluster pods run in")
 		os.Exit(1)
 	}
-	options := controller.Options{ClusterPodNamespace: clusterPodNamespace}
+	if releaseTimeout <= 0 || sweepInterval <= 0 {
+		setupLog.Error(errors.New("--release-timeout and --sweep-interval must be positive"),
+			"the operator needs a release timeout and a sweep interval",
+			"release-timeout", releaseTimeout.String(), "sweep-interval", sweepInterval.String())
+		os.Exit(1)
+	}
+	options := controller.Options{
+		ClusterPodNamespace: clusterPodNamespace,
+		ReleaseTimeout:      releaseTimeout,
+		SweepInterval:       sweepInterval,
+	}
 
 	// HTTP/2 is off unless asked for: it has had a run of CVEs
 	// (CVE-2023-44487, CVE-2023-39325) and nothing here needs it.

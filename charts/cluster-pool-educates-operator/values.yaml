@@ -22,3 +22,14 @@ clusterPods:
   # is privileged. It must differ from the release's namespace, so the
   # privileged surface stays apart from the operator.
   namespace: cluster-pool-pods
+  # -- How often the operator sweeps the cluster pods' namespace, deleting
+  # each claimed cluster pod whose cluster claim is gone, as a claim deleted
+  # without its release leaves one. A Go duration.
+  sweepInterval: 1m
+
+clusterClaims:
+  # -- How long a cluster claim being deleted waits, at most, for its
+  # release to delete its cluster pod. Past it the claim goes anyway, so a
+  # session's namespace never waits longer, and the sweep deletes a cluster
+  # pod left behind. A Go duration.
+  releaseTimeout: 2m

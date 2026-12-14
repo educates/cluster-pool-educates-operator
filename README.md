@@ -149,6 +149,8 @@ kubectl get namespace cluster-pool-pods --show-labels
 | `image.pullPolicy` | `Always` for `latest`, `IfNotPresent` otherwise | The operator image's pull policy |
 | `imagePullSecrets` | `[]` | Secrets for pulling the operator image |
 | `clusterPods.namespace` | `cluster-pool-pods` | The cluster pods' namespace, which the chart creates |
+| `clusterPods.sweepInterval` | `1m` | How often the operator deletes each claimed cluster pod whose cluster claim is gone |
+| `clusterClaims.releaseTimeout` | `2m` | How long a cluster claim being deleted waits, at most, for its release to delete its cluster pod |
 | `resources`, `nodeSelector`, `tolerations`, `affinity` | empty | The operator pod's resources and scheduling |
 
 ### Uninstall

@@ -91,29 +91,47 @@ var _ = Describe("The chart's ClusterRole for Educates' session manager", func()
 func renderedClusterRoles() []rbacv1.ClusterRole {
 	GinkgoHelper()
 
-	helm, err := exec.LookPath("helm")
-	Expect(err).NotTo(HaveOccurred(), "the chart's specs need helm")
-	chart := filepath.Join("..", "..", "charts", "cluster-pool-educates-operator")
-	var stdout, stderr bytes.Buffer
-	render := exec.CommandContext(ctx, helm, "template", "cluster-pool", chart, "--namespace", "cluster-pool-system")
-	render.Stdout, render.Stderr = &stdout, &stderr
-	Expect(render.Run()).To(Succeed(), stderr.String())
-
 	var roles []rbacv1.ClusterRole
-	decoder := utilyaml.NewYAMLOrJSONDecoder(&stdout, 4096)
-	for {
-		var document map[string]any
-		err := decoder.Decode(&document)
-		if errors.Is(err, io.EOF) {
-			return roles
-		}
-		Expect(err).NotTo(HaveOccurred())
+	for _, document := range renderedChart() {
 		if document["kind"] != "ClusterRole" {
 			continue
 		}
 		var role rbacv1.ClusterRole
 		Expect(runtime.DefaultUnstructuredConverter.FromUnstructured(document, &role)).To(Succeed())
 		roles = append(roles, role)
+	}
+	return roles
+}
+
+// renderedChart renders the chart as `helm install` would, with the given
+// `--set` values, and returns its documents.
+func renderedChart(values ...string) []map[string]any {
+	GinkgoHelper()
+
+	helm, err := exec.LookPath("helm")
+	Expect(err).NotTo(HaveOccurred(), "the chart's specs need helm")
+	chart := filepath.Join("..", "..", "charts", "cluster-pool-educates-operator")
+	args := []string{"template", "cluster-pool", chart, "--namespace", "cluster-pool-system"}
+	for _, value := range values {
+		args = append(args, "--set", value)
+	}
+	var stdout, stderr bytes.Buffer
+	render := exec.CommandContext(ctx, helm, args...)
+	render.Stdout, render.Stderr = &stdout, &stderr
+	Expect(render.Run()).To(Succeed(), stderr.String())
+
+	var documents []map[string]any
+	decoder := utilyaml.NewYAMLOrJSONDecoder(&stdout, 4096)
+	for {
+		var document map[string]any
+		err := decoder.Decode(&document)
+		if errors.Is(err, io.EOF) {
+			return documents
+		}
+		Expect(err).NotTo(HaveOccurred())
+		if document != nil {
+			documents = append(documents, document)
+		}
 	}
 }
 
