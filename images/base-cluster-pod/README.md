@@ -24,10 +24,11 @@ newer.
 
 | Variable | Default | What it changes |
 | --- | --- | --- |
-| `IMAGE` | `localhost:5001/cluster-pool/base-cluster-pod:latest` | The image's name |
+| `IMAGE` | `localhost:5001/cluster-pool/base-cluster-pod:latest` | The image's name; with `PUSH=digest`, its repository alone, with no tag |
 | `TARGET_PLATFORMS` | The Docker server's platform | The platforms to build for, separated by commas, such as `linux/amd64,linux/arm64`; each platform but the host's builds under emulation |
-| `BUILDER` | The current Docker context's | The buildx builder |
-| `PUSH` | `1` | `0` builds without pushing |
+| `BUILDER` | The current Docker context's | The buildx builder; `PUSH=digest` needs one of the docker-container driver, as `docker buildx create` makes |
+| `PUSH` | `1` | `0` builds without pushing; `digest` pushes the image to the repository by its digest alone, with no tag, and writes the digest to `DIGEST_FILE` |
+| `DIGEST_FILE` | None | With `PUSH=digest`, the file the pushed image's digest is written to |
 
 It needs Docker with the containerd image store, whose `docker save`
 keeps an image's index and saves one platform of it, and whose image store
