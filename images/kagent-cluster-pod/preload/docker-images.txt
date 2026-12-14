@@ -1,14 +1,13 @@
 # Images loaded into the cluster pod's Docker before the kind cluster is
-# created, one reference per line. build.sh pulls each for the host's
-# platform and saves them into docker-images.tar.
+# created, beside the base image's kind node, one reference per line, for
+# what the labs run or build in that Docker from their sessions. build.sh
+# pulls each for every platform it builds for and saves them into
+# preload/<os>-<arch>/docker-images.tar.
 
-# The kind cluster's node, kind v0.33.0's image for Kubernetes 1.35, as the
-# labs' prepare-cluster.sh names it.
-docker.io/kindest/node:v1.35.0
-
-# kmcp's Python template, which B01 and B02 build with kmcp build.
+# kmcp's Python template, which B01 and B02 build their MCP servers from
+# with kmcp build.
 docker.io/library/python:3.12-slim
 ghcr.io/astral-sh/uv:latest
 
-# A03's kind-registry container.
+# A03's kind-registry container, which its session pushes skills to.
 docker.io/library/registry:2

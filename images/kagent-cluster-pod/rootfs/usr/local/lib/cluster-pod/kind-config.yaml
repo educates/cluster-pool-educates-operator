@@ -1,0 +1,21 @@
+# The kind cluster, as the kagent labs' workshop/cluster/kind-config.yaml
+# creates theirs: containerd reading registry hosts from
+# /etc/containerd/certs.d, and the feature gates and API versions Agent
+# Substrate's pod certificates need. The entrypoint sets over it the
+# cluster's name, the API server's address and port, the names in the API
+# server's certificate and the mounts of the given CA.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+containerdConfigPatches:
+- |-
+  [plugins."io.containerd.grpc.v1.cri".registry]
+    config_path = "/etc/containerd/certs.d"
+featureGates:
+  ClusterTrustBundle: true
+  ClusterTrustBundleProjection: true
+  PodCertificateRequest: true
+runtimeConfig:
+  "api/alpha": "false"
+  "certificates.k8s.io/v1beta1": "true"
+nodes:
+- role: control-plane

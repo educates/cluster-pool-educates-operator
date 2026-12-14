@@ -1,8 +1,8 @@
 # Images imported into the kind node's containerd once the cluster exists,
 # one reference per line, so that the kubelet finds them present. build.sh
-# pulls each for the host's platform and saves them into node-images.tar.
-# A reference pinned by digest is also named by its digest in the node, as
-# the kubelet looks it up.
+# pulls each for every platform it builds for and saves them into
+# preload/<os>-<arch>/node-images.tar. A reference pinned by digest is also
+# named by its digest in the node, as the kubelet looks it up.
 #
 # Not here: ghcr.io/kagent-dev/kagent/golang-adk, every Agent's harness,
 # which Substrate's atelet pulls into a cache of its own, not containerd.
