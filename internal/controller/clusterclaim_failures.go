@@ -17,8 +17,13 @@ import (
 // actionFail is the action of the event on a claim that becomes Failed.
 const actionFail = "Fail"
 
-// claimFailure is why a claim is Failed: the cluster pod it lost, and how.
+// claimFailure is why a claim bound to no cluster pod may bind none: it
+// lost the cluster pod it had, and how.
 type claimFailure struct {
+	// settled is set when the claim needs nothing more: it is Failed
+	// already, or going.
+	settled bool
+
 	reason, message string
 	clusterPod      string
 	// secretName names the claim's Secret, which it keeps, or is empty
@@ -32,7 +37,21 @@ type claimFailure struct {
 // a ready cluster pod, and its claimant may already hold the Secret's
 // credentials, which are for that pod alone. A claim whose pool went took
 // its cluster pod with it, ready or not.
+//
+// It first reads the claim again from the API server, into claim: the
+// cache may not show yet that the claim is Failed, and a Failed claim binds
+// nothing, not even from a pool made again under its pool's name.
 func (r *ClusterClaimReconciler) lostClusterPod(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) (*claimFailure, error) {
+	err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(claim), claim)
+	switch {
+	case apierrors.IsNotFound(err):
+		return &claimFailure{settled: true}, nil
+	case err != nil:
+		return nil, fmt.Errorf("read the claim: %w", err)
+	case claim.Status.Phase == clusterpoolv1alpha1.ClusterClaimFailed || !claim.DeletionTimestamp.IsZero():
+		return &claimFailure{settled: true}, nil
+	}
+
 	secret, err := r.claimSecretOf(ctx, claim)
 	if err != nil {
 		return nil, err
@@ -83,8 +102,12 @@ func (r *ClusterClaimReconciler) claimSecretOf(ctx context.Context, claim *clust
 }
 
 // fail makes a claim Failed, for good, with an event: its status names
-// the cluster pod it lost, and its Bound and Ready conditions say why.
+// the cluster pod it lost, and its Bound and Ready conditions say why. A
+// claim Failed already, or going, is left as it is.
 func (r *ClusterClaimReconciler) fail(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim, failure *claimFailure) error {
+	if failure.settled {
+		return nil
+	}
 	original := claim.DeepCopy()
 
 	status := &claim.Status
