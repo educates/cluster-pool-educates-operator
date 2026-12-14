@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -9,8 +10,12 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
@@ -93,6 +98,46 @@ var _ = Describe("ClusterClaim", func() {
 				return poolEvents(pool)
 			}, pollTimeout, pollInterval).Should(ContainElement(
 				poolEvent{Type: corev1.EventTypeNormal, Reason: "ClusterPodCreated", ClusterPod: pod.Name}))
+		})
+
+		It("opens the bound pod's NetworkPolicy to the claimant's workshop pod alone, and the pool starts a replacement within its maximum", func() {
+			pool := newPool("opened", 1, 2)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			eventuallyClusterPods(pool, 1)
+
+			claim := newClaim("lab-kagent-w01-s009", pool.Name)
+			Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+			pod := eventuallyBoundClusterPod(claim)
+
+			claimant := map[string]string{"training.educates.dev/session.name": "lab-kagent-w01-s009"}
+			Eventually(func(g Gomega) {
+				policy := networkPolicyOf(g, pod)
+				g.Expect(admits(policy, workshopNamespace, claimant, 2376)).To(BeTrue(), "Docker, from the claimant")
+				g.Expect(admits(policy, workshopNamespace, claimant, 6443)).To(BeTrue(), "the API server, from the claimant")
+			}, pollTimeout, pollInterval).Should(Succeed())
+
+			policy := networkPolicyOf(Default, pod)
+			Expect(admits(policy, workshopNamespace, claimant, 22)).To(BeFalse(), "another port")
+			Expect(admits(policy, workshopNamespace, map[string]string{}, 2376)).To(BeFalse(), "an unlabelled pod of the workshop namespace")
+			Expect(admits(policy, workshopNamespace,
+				map[string]string{"training.educates.dev/session.name": "lab-kagent-w01-s010"}, 2376)).To(BeFalse(), "another session's workshop pod")
+			Expect(admits(policy, "lab-kagent-w02", claimant, 2376)).To(BeFalse(), "a pod of another namespace with the claimant's label")
+			Expect(admits(policy, clusterPodNamespace, claimant, 2376)).To(BeFalse(), "a pod of the cluster pods' namespace with the claimant's label")
+
+			// The pool keeps its one warm pod beside the claimed one, and
+			// that one's policy still admits nothing.
+			var replacement *corev1.Pod
+			Eventually(func(g Gomega) {
+				pods := clusterPodsOf(pool)
+				g.Expect(pods).To(HaveLen(2))
+				unclaimed := unclaimedOf(pods)
+				g.Expect(unclaimed).To(HaveLen(1))
+				replacement = unclaimed[0]
+			}, pollTimeout, pollInterval).Should(Succeed())
+			Eventually(func(g Gomega) {
+				g.Expect(admits(networkPolicyOf(g, replacement), workshopNamespace, claimant, 2376)).To(BeFalse())
+			}, pollTimeout, pollInterval).Should(Succeed())
+			consistentlyClusterPods(pool, 2)
 		})
 	})
 
@@ -288,4 +333,81 @@ func eventuallyBoundClusterPod(claim *clusterpoolv1alpha1.ClusterClaim) *corev1.
 		return pods
 	}, pollTimeout, pollInterval).Should(HaveLen(1))
 	return &pods[0]
+}
+
+// networkPolicyOf reads a cluster pod's NetworkPolicy, of its name.
+func networkPolicyOf(g Gomega, pod *corev1.Pod) *networkingv1.NetworkPolicy {
+	policy := &networkingv1.NetworkPolicy{}
+	g.Expect(k8sClient.Get(ctx, clientKey(pod), policy)).To(Succeed())
+	return policy
+}
+
+// containerPorts are the cluster pod's container ports by name, which a
+// policy may name a port by.
+var containerPorts = map[string]int32{"docker": 2376, "kube-apiserver": 6443}
+
+// admits reports whether a NetworkPolicy admits a TCP connection to a port
+// of the pods it polices, from a pod with the given labels in the given
+// namespace, as a network plugin enforcing it would. A namespace selector
+// sees a namespace's name in the label kubernetes.io/metadata.name, which
+// the API server sets on every namespace.
+func admits(policy *networkingv1.NetworkPolicy, namespace string, podLabels map[string]string, port int32) bool {
+	GinkgoHelper()
+
+	if !slices.Contains(policy.Spec.PolicyTypes, networkingv1.PolicyTypeIngress) {
+		return true
+	}
+	namespaceLabels := labels.Set{"kubernetes.io/metadata.name": namespace}
+	for _, rule := range policy.Spec.Ingress {
+		if !admitsPort(rule.Ports, port) {
+			continue
+		}
+		if len(rule.From) == 0 {
+			return true
+		}
+		for _, peer := range rule.From {
+			if peer.IPBlock != nil {
+				continue
+			}
+			inNamespace := namespace == policy.Namespace
+			if peer.NamespaceSelector != nil {
+				inNamespace = selectorMatches(peer.NamespaceSelector, namespaceLabels)
+			}
+			podMatches := peer.PodSelector == nil || selectorMatches(peer.PodSelector, labels.Set(podLabels))
+			if inNamespace && podMatches {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// admitsPort reports whether a rule's ports admit a TCP port.
+func admitsPort(ports []networkingv1.NetworkPolicyPort, port int32) bool {
+	if len(ports) == 0 {
+		return true
+	}
+	for _, p := range ports {
+		if p.Protocol != nil && *p.Protocol != corev1.ProtocolTCP {
+			continue
+		}
+		switch {
+		case p.Port == nil:
+			return true
+		case p.Port.Type == intstr.String && containerPorts[p.Port.StrVal] == port:
+			return true
+		case p.Port.Type == intstr.Int && p.Port.IntVal <= port && port <= ptr.Deref(p.EndPort, p.Port.IntVal):
+			return true
+		}
+	}
+	return false
+}
+
+// selectorMatches reports whether a label selector matches labels.
+func selectorMatches(selector *metav1.LabelSelector, set labels.Set) bool {
+	GinkgoHelper()
+
+	parsed, err := metav1.LabelSelectorAsSelector(selector)
+	Expect(err).NotTo(HaveOccurred())
+	return parsed.Matches(set)
 }

@@ -70,6 +70,11 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{}, err
 		}
 	}
+	if pod != nil {
+		if err := r.pods.ensureNetworkPolicy(ctx, pod); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 
 	return ctrl.Result{}, r.updateStatus(ctx, claim, pod, unbound)
 }

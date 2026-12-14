@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
@@ -68,16 +70,37 @@ func (c *clusterPods) create(ctx context.Context, pool *clusterpoolv1alpha1.Clus
 	return pod, c.ensureObjects(ctx, pod)
 }
 
-// ensureObjects creates what a cluster pod is missing of its own objects:
-// its Secrets, its Service and its NetworkPolicy.
+// ensureObjects creates what a cluster pod is missing of its own objects,
+// its Secrets, its Service and its NetworkPolicy, and keeps its
+// NetworkPolicy in step with its binding.
 func (c *clusterPods) ensureObjects(ctx context.Context, pod *corev1.Pod) error {
 	if err := c.ensureSecrets(ctx, pod); err != nil {
 		return err
 	}
-	for _, obj := range []client.Object{clusterPodService(pod), clusterPodNetworkPolicy(pod)} {
-		if err := c.createIfMissing(ctx, obj); err != nil {
-			return err
+	if err := c.createIfMissing(ctx, clusterPodService(pod)); err != nil {
+		return err
+	}
+	return c.ensureNetworkPolicy(ctx, pod)
+}
+
+// ensureNetworkPolicy creates a cluster pod's NetworkPolicy, or updates it
+// to admit what the pod's binding admits.
+func (c *clusterPods) ensureNetworkPolicy(ctx context.Context, pod *corev1.Pod) error {
+	want := clusterPodNetworkPolicy(pod)
+	policy := &networkingv1.NetworkPolicy{}
+	err := c.client.Get(ctx, client.ObjectKeyFromObject(want), policy)
+	if apierrors.IsNotFound(err) {
+		if err := c.client.Create(ctx, want); err != nil && !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("create the NetworkPolicy %s: %w", want.Name, err)
 		}
+		return nil
+	}
+	if err != nil || equality.Semantic.DeepEqual(policy.Spec, want.Spec) {
+		return err
+	}
+	policy.Spec = want.Spec
+	if err := c.client.Update(ctx, policy); err != nil {
+		return fmt.Errorf("update the NetworkPolicy %s: %w", policy.Name, err)
 	}
 	return nil
 }

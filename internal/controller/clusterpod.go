@@ -185,11 +185,19 @@ func clusterPodService(pod *corev1.Pod) *corev1.Service {
 	}
 }
 
+// sessionNameLabel is the label Educates puts on a session's workshop pod,
+// naming the session. A claim is named after its session, so the label
+// picks out its claimant's workshop pod.
+const sessionNameLabel = "training.educates.dev/session.name"
+
 // clusterPodNetworkPolicy returns a cluster pod's NetworkPolicy, of its
-// name, which polices the pod's ingress and has no rule, so it admits
-// nothing.
+// name, which polices the pod's ingress. While the pod is unclaimed it has
+// no rule, so it admits nothing. Once the pod is bound to a claim, it
+// admits the claimant's workshop pod alone: pods in the claim's namespace
+// labelled with the claim's name as their session's, on the Docker and API
+// server ports.
 func clusterPodNetworkPolicy(pod *corev1.Pod) *networkingv1.NetworkPolicy {
-	return &networkingv1.NetworkPolicy{
+	policy := &networkingv1.NetworkPolicy{
 		ObjectMeta: ownedByClusterPod(pod, pod.Name),
 		Spec: networkingv1.NetworkPolicySpec{
 			PodSelector: metav1.LabelSelector{
@@ -198,4 +206,23 @@ func clusterPodNetworkPolicy(pod *corev1.Pod) *networkingv1.NetworkPolicy {
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
 		},
 	}
+	namespace, name := pod.Labels[clusterpoolv1alpha1.LabelClaimNamespace], pod.Labels[clusterpoolv1alpha1.LabelClaimName]
+	if namespace == "" || name == "" {
+		return policy
+	}
+	policy.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
+		From: []networkingv1.NetworkPolicyPeer{{
+			NamespaceSelector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{corev1.LabelMetadataName: namespace},
+			},
+			PodSelector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{sessionNameLabel: name},
+			},
+		}},
+		Ports: []networkingv1.NetworkPolicyPort{
+			{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(dockerPort))},
+			{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(apiServerPort))},
+		},
+	}}
+	return policy
 }
