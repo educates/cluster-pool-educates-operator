@@ -1,10 +1,11 @@
 #!/bin/bash
 
-# The entrypoint of a cluster pod. In order, it starts Docker, listening on
-# its port with TLS verified against the CA it is given; loads the preloaded
-# images; creates the kind cluster, whose API server presents a certificate
-# signed by the CA it is given and naming the pod's Service; and writes the
-# ready marker. It then lives as long as Docker does.
+# The entrypoint of a cluster pod. In order, it enters a cgroup namespace of
+# its own, so that Docker's containers stay in the pod's cgroup; starts
+# Docker, listening on its port with TLS verified against the CA it is given;
+# loads the preloaded images; creates the kind cluster, whose API server
+# presents a certificate signed by the CA it is given and naming the pod's
+# Service; and writes the ready marker. It then lives as long as Docker does.
 #
 # What the pod is given, as environment variables, all required:
 #
@@ -58,6 +59,28 @@ phase() {
     log "phase $1"
 }
 
+if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
+    log "The node runs cgroup v1: a cluster pod needs cgroup v2." >&2
+    exit 1
+fi
+
+# containerd gives a container a cgroup namespace of its own only when it
+# isn't privileged, so this one sees the node's whole cgroup hierarchy, and
+# Docker would put its containers in /docker at the node's root, where the
+# kubelet neither counts nor limits them. In a cgroup namespace rooted at the
+# container's own cgroup, with cgroup2 mounted again, the container's cgroup
+# is the root Docker sees, and its containers go under it. dind, below, then
+# moves this container's processes into a child cgroup, init, and enables
+# the controllers for Docker's.
+if [ "$(cat /proc/self/cgroup)" != "0::/" ]; then
+    log "Entering a cgroup namespace rooted at the container's cgroup, $(cut -d: -f3- /proc/self/cgroup)."
+    CLUSTER_POD_REMOUNT_CGROUP=1 exec unshare --cgroup --mount -- "$0" "$@"
+fi
+if [ "${CLUSTER_POD_REMOUNT_CGROUP:-}" = 1 ]; then
+    umount --lazy /sys/fs/cgroup
+    mount -t cgroup2 cgroup2 /sys/fs/cgroup
+fi
+
 mkdir -p "$STATE_DIR" "$WORK_DIR"
 rm -f "$READY_MARKER" "$STATE_DIR/phases"
 phase start
@@ -88,7 +111,9 @@ until docker version > /dev/null 2>&1; do
     fi
     sleep 0.2
 done
-log "Docker $(docker version --format '{{.Server.Version}}') answers."
+log "Docker $(docker version --format '{{.Server.Version}}') answers, its cgroup driver" \
+    "$(docker info --format '{{.CgroupDriver}}'), cgroup v$(docker info --format '{{.CgroupVersion}}')," \
+    "dockerd in $(cut -d: -f3- "/proc/$DOCKERD_PID/cgroup") of the container's cgroup."
 
 phase load-images
 for archive in "$PRELOAD_DIR"/docker/*.tar; do

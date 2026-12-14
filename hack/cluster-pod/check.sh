@@ -83,7 +83,94 @@ case_ready() {
     else
         fail "kubectl get nodes from another pod: $out"
     fi
+
+    check_refuses_strangers
+    check_counts_kind_node
     end
+}
+
+# Bytes from a size as docker stats prints it, such as 612.4MiB.
+to_bytes() {
+    awk '{
+        value = $1; unit = $1
+        sub(/[A-Za-z]+$/, "", value); sub(/^[0-9.]+/, "", unit)
+        m["B"] = 1; m["KiB"] = 1024; m["MiB"] = 1024 ^ 2; m["GiB"] = 1024 ^ 3; m["TiB"] = 1024 ^ 4
+        m["kB"] = 1000; m["MB"] = 1000 ^ 2; m["GB"] = 1000 ^ 3
+        printf "%d\n", value * m[unit]
+    }' <<< "$1"
+}
+
+# The kind node's memory counts in the cluster pod's: its processes are in a
+# cgroup under the pod container's own, which the kubelet names after the
+# container's ID, and the kubelet's working set for the pod is at least what
+# Docker in the pod reports for the kind node. The kubelet refreshes its
+# stats every few seconds, so the second is sampled until it holds, for up
+# to a minute.
+check_counts_kind_node() {
+    local node_container=$CLUSTER_NAME-control-plane container_id cgroup node usage pod_set i
+    container_id=$(kc get pod "$current_pod" --output jsonpath='{.status.containerStatuses[0].containerID}')
+    container_id=${container_id#*://}
+    cgroup=$(kc exec "$current_pod" -- sh -c \
+        "cut -d: -f3- /proc/\$(docker inspect --format '{{.State.Pid}}' $node_container)/cgroup")
+    if [[ "$cgroup" == *"$container_id"*/docker/* ]]; then
+        pass "the kind node's processes are in the pod container's cgroup: $cgroup"
+    else
+        fail "the kind node's processes are in the pod container's cgroup $container_id: $cgroup"
+    fi
+
+    node=$(kc get pod "$current_pod" --output jsonpath='{.spec.nodeName}')
+    for i in 1 2 3 4 5 6; do
+        usage=$(kc exec "$current_pod" -- \
+            docker stats --no-stream --format '{{.MemUsage}}' "$node_container" | cut -d/ -f1)
+        pod_set=$(kubectl --context "$CONTEXT" get --raw "/api/v1/nodes/$node/proxy/stats/summary" \
+            | jq --arg pod "$current_pod" --arg namespace "$NAMESPACE" \
+                '.pods[] | select(.podRef.name == $pod and .podRef.namespace == $namespace)
+                 | .memory.workingSetBytes')
+        if [ "${pod_set:-0}" -ge "$(to_bytes "$usage")" ]; then
+            break
+        fi
+        [ "$i" = 6 ] || sleep 10
+    done
+    if [ "${pod_set:-0}" -ge "$(to_bytes "$usage")" ]; then
+        pass "the kubelet counts the kind node in the pod: working set $((pod_set / 1024 / 1024))MiB, the kind node $usage in docker stats"
+    else
+        fail "the kubelet counts the kind node in the pod: working set $((${pod_set:-0} / 1024 / 1024))MiB, the kind node $usage in docker stats"
+    fi
+}
+
+# Docker refuses, in the TLS handshake, a client that presents a certificate
+# a CA of its own signed, and one with no certificate, both trusting Docker's
+# server certificate. The docker CLI presents a client certificate only when
+# its issuer is among the CAs Docker asks for, so curl presents the
+# stranger's. The same curl with the client Secret's certificate must get
+# Docker's version, so that only a refusal of the certificate counts.
+check_refuses_strangers() {
+    local out
+    out=$(in_client sh -c '
+        set -e
+        url=https://${DOCKER_HOST#tcp://}/version
+        mkdir -p /tmp/stranger /tmp/no-cert
+        cd /tmp/stranger
+        openssl req -x509 -newkey rsa:2048 -nodes -keyout ca-key.pem -out ca.pem \
+            -subj "/CN=stranger CA" -days 1 2> /dev/null
+        echo extendedKeyUsage=clientAuth > client.ext
+        openssl req -newkey rsa:2048 -nodes -keyout key.pem -subj "/CN=stranger" 2> /dev/null \
+            | openssl x509 -req -CA ca.pem -CAkey ca-key.pem -days 1 -out cert.pem \
+                -extfile client.ext 2> /dev/null
+        echo "given: $(curl -sS --cacert "$DOCKER_CERT_PATH/ca.pem" --cert "$DOCKER_CERT_PATH/cert.pem" \
+            --key "$DOCKER_CERT_PATH/key.pem" "$url" 2>&1 | jq -r .Version 2>&1)"
+        echo "stranger: $(curl -sS --cacert "$DOCKER_CERT_PATH/ca.pem" --cert cert.pem --key key.pem \
+            "$url" 2>&1 || echo "curl exit $?")"
+        cp "$DOCKER_CERT_PATH/ca.pem" /tmp/no-cert/ca.pem
+        echo "none: $(DOCKER_CERT_PATH=/tmp/no-cert docker version --format "{{.Server.Version}}" 2>&1 | grep -v "^$" || :)"
+    ' 2>&1) || :
+    if grep -Eq '^given: [0-9]+\.' <<< "$out" \
+            && grep -Eq '^stranger: .*alert (unknown ca|bad certificate|certificate unknown)' <<< "$out" \
+            && grep -q 'remote error: tls: certificate required' <<< "$out"; then
+        pass "Docker refuses clients the given CA didn't sign: $(paste -sd '|' - <<< "$out")"
+    else
+        fail "Docker refuses clients the given CA didn't sign: $(paste -sd '|' - <<< "$out")"
+    fi
 }
 
 cases=("$@")
