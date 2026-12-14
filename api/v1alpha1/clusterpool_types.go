@@ -1,6 +1,8 @@
 package v1alpha1
 
 import (
+	"time"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,7 +25,18 @@ type ClusterPoolSpec struct {
 	// unclaimed together. It is never below Warm.
 	// +kubebuilder:validation:Minimum=0
 	Maximum int32 `json:"maximum"`
+
+	// StartupTimeout is how long a cluster pod has to become ready. One
+	// not ready by then is deleted and replaced. It is 10 minutes unless
+	// the pool sets it.
+	// +kubebuilder:default="10m"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="startupTimeout must be positive"
+	// +optional
+	StartupTimeout *metav1.Duration `json:"startupTimeout,omitempty"`
 }
+
+// DefaultStartupTimeout is the startup timeout of a pool that sets none.
+const DefaultStartupTimeout = 10 * time.Minute
 
 // ClusterPodTemplate is what a pool's cluster pods run. What a kind of
 // cluster installs is the image's business: the pool names no installation

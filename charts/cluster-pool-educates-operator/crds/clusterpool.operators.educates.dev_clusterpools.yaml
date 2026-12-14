@@ -71,6 +71,16 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              startupTimeout:
+                default: 10m
+                description: |-
+                  StartupTimeout is how long a cluster pod has to become ready. One
+                  not ready by then is deleted and replaced. It is 10 minutes unless
+                  the pool sets it.
+                type: string
+                x-kubernetes-validations:
+                - message: startupTimeout must be positive
+                  rule: duration(self) > duration('0s')
               template:
                 description: Template shapes every cluster pod of the pool.
                 properties:
