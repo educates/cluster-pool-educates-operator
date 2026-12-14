@@ -18,7 +18,9 @@ outside the session
 and why the operator mints every certificate
 ([ADR 0002](docs/adr/0002-the-operator-mints-every-certificate.md)).
 What a cluster pod image must do is in
-[the cluster pod image contract](docs/cluster-pod-image-contract.md).
+[the cluster pod image contract](docs/cluster-pod-image-contract.md),
+and how a Platform administrator writes a cluster pool is in
+[Writing a cluster pool](docs/writing-a-cluster-pool.md).
 
 ## Repository layout
 
@@ -27,6 +29,7 @@ What a cluster pod image must do is in
 | `api/v1alpha1/` | The API group `clusterpool.operators.educates.dev`, version `v1alpha1` |
 | `cmd/` | The operator's manager |
 | `internal/controller/` | The reconcilers and their envtest suite |
+| `internal/pki/` | The CAs and certificates the operator mints for cluster pods |
 | `charts/cluster-pool-educates-operator/` | The Helm chart, the only way to install the operator, with the generated CRDs and RBAC |
 | `images/` | The cluster pod images |
 | `hack/proof/` | Scripts that do by hand, on a local cluster, what the operator does |
@@ -69,7 +72,10 @@ make manifests             # CRDs and RBAC, into the chart
 `make manifests` writes the CRDs into the chart's `crds/` and the
 ClusterRole the reconcilers' `+kubebuilder:rbac` markers ask for into
 its `templates/rbac/role.yaml`, which the chart binds to the operator's
-ServiceAccount. There is no kustomize tree. Commit what they generate.
+ServiceAccount. The markers that name the cluster pods' namespace,
+`cluster-pool-pods`, go into a Role in the same file, whose namespace the
+chart takes from `clusterPods.namespace`. There is no kustomize tree.
+Commit what they generate.
 
 ## Test
 
@@ -84,7 +90,8 @@ runs the suite with Ginkgo. envtest runs a real API server, with the
 chart's CRDs installed, but no kubelet and no garbage collector.
 
 `make run` runs the operator against the current kubeconfig's context,
-without leader election.
+without leader election, with its cluster pods in `cluster-pool-pods`,
+which must exist.
 
 ## Install
 
@@ -101,8 +108,10 @@ helm install cluster-pool charts/cluster-pool-educates-operator \
 
 The chart installs, in the release's namespace, the operator's
 Deployment, one replica with leader election, its ServiceAccount and a
-Role for its Lease, and binds it the generated ClusterRole. It also
-creates the cluster pods' namespace, `cluster-pool-pods` unless
+Role for its Lease, and binds it the generated ClusterRole, and the
+generated Role in the cluster pods' namespace, which lets it manage the
+cluster pods, their Services, NetworkPolicies and Secrets there alone. It
+also creates the cluster pods' namespace, `cluster-pool-pods` unless
 `clusterPods.namespace` names another, labelled
 `pod-security.kubernetes.io/enforce: privileged`, since every cluster
 pod is privileged. That namespace must differ from the release's, and

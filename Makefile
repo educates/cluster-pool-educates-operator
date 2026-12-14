@@ -20,8 +20,11 @@ CHART_DIR ?= charts/cluster-pool-educates-operator
 CRD_OUTPUT_DIR ?= $(CHART_DIR)/crds
 RBAC_OUTPUT_DIR ?= $(CHART_DIR)/templates/rbac
 # The ClusterRole controller-gen generates from the +kubebuilder:rbac
-# markers, which the chart binds to the operator's ServiceAccount.
+# markers, and the Role it generates from those that name the cluster pods'
+# namespace, which the chart binds to the operator's ServiceAccount.
 RBAC_ROLE_NAME ?= cluster-pool-educates-operator-manager
+# The cluster pods' namespace the markers name, the chart's default.
+CLUSTER_POD_NAMESPACE ?= cluster-pool-pods
 
 LOCALBIN ?= $(shell pwd)/bin
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
@@ -60,6 +63,14 @@ manifests: controller-gen ## Generate the CRDs and RBAC into the Helm chart.
 	"$(CONTROLLER_GEN)" \
 		crd paths="./..." output:crd:artifacts:config="$(CRD_OUTPUT_DIR)" \
 		rbac:roleName=$(RBAC_ROLE_NAME) output:rbac:artifacts:config="$(RBAC_OUTPUT_DIR)"
+	@# The markers' grants in the cluster pods' namespace name its default,
+	@# and controller-gen writes them into a Role there. The chart names the
+	@# namespace from its value instead.
+	sed -e 's|^  namespace: $(CLUSTER_POD_NAMESPACE)$$|  namespace: {{ include "cluster-pool-educates-operator.clusterPodNamespace" . }}|' \
+		"$(RBAC_OUTPUT_DIR)/role.yaml" > "$(RBAC_OUTPUT_DIR)/role.yaml.tmp"
+	mv "$(RBAC_OUTPUT_DIR)/role.yaml.tmp" "$(RBAC_OUTPUT_DIR)/role.yaml"
+	@! grep -n '^  namespace: [a-z]' "$(RBAC_OUTPUT_DIR)/role.yaml" || { \
+		echo "ERROR: a generated Role names a namespace other than the cluster pods'." >&2; exit 1; }
 
 .PHONY: generate
 generate: controller-gen ## Generate the DeepCopy implementations.
@@ -88,7 +99,7 @@ build: manifests generate fmt vet ## Build the manager binary.
 
 .PHONY: run
 run: manifests generate fmt vet ## Run the operator against the current kubeconfig, without leader election.
-	go run ./cmd
+	go run ./cmd --cluster-pod-namespace=$(CLUSTER_POD_NAMESPACE)
 
 ##@ Build
 
