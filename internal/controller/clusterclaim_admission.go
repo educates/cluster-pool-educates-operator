@@ -56,12 +56,12 @@ func (r *ClusterClaimReconciler) authorize(ctx context.Context, claim *clusterpo
 	err := r.Get(ctx, types.NamespacedName{Name: claim.Spec.Pool}, pool)
 	switch {
 	case apierrors.IsNotFound(err):
-		return nil, refused(clusterpoolv1alpha1.ReasonPoolNotFound,
+		return nil, refused(clusterpoolv1alpha1.ClusterClaimReasonPoolNotFound,
 			"The cluster pool %s does not exist.", claim.Spec.Pool), nil
 	case err != nil:
 		return nil, nil, fmt.Errorf("read the cluster pool %s: %w", claim.Spec.Pool, err)
 	case !pool.DeletionTimestamp.IsZero():
-		return nil, refused(clusterpoolv1alpha1.ReasonPoolNotFound,
+		return nil, refused(clusterpoolv1alpha1.ClusterClaimReasonPoolNotFound,
 			"The cluster pool %s is being deleted.", claim.Spec.Pool), nil
 	}
 
@@ -85,7 +85,7 @@ func (r *ClusterClaimReconciler) checkPoolAuthorization(ctx context.Context, cla
 	if authorization.NamespaceSelector != nil {
 		selector, err := metav1.LabelSelectorAsSelector(authorization.NamespaceSelector)
 		if err != nil {
-			return refused(clusterpoolv1alpha1.ReasonAwaitingAuthorization,
+			return refused(clusterpoolv1alpha1.ClusterClaimReasonAwaitingAuthorization,
 				"The cluster pool %s's namespace selector is not valid: %v.", pool.Name, err), nil
 		}
 		namespace := &corev1.Namespace{}
@@ -93,14 +93,14 @@ func (r *ClusterClaimReconciler) checkPoolAuthorization(ctx context.Context, cla
 			return nil, fmt.Errorf("read the namespace %s: %w", claim.Namespace, err)
 		}
 		if !selector.Matches(labels.Set(namespace.Labels)) {
-			return refused(clusterpoolv1alpha1.ReasonAwaitingAuthorization,
+			return refused(clusterpoolv1alpha1.ClusterClaimReasonAwaitingAuthorization,
 				"The labels of the namespace %s do not match the cluster pool %s's namespace selector.",
 				claim.Namespace, pool.Name), nil
 		}
 	}
 
 	if authorization.SharedSecret != "" && !presentsSharedSecret(claim, authorization.SharedSecret) {
-		return refused(clusterpoolv1alpha1.ReasonAwaitingAuthorization,
+		return refused(clusterpoolv1alpha1.ClusterClaimReasonAwaitingAuthorization,
 			"The claim does not present the shared secret the cluster pool %s asks for.", pool.Name), nil
 	}
 	return nil, nil
@@ -128,10 +128,10 @@ func (r *ClusterClaimReconciler) checkSession(ctx context.Context, claim *cluste
 	case err != nil:
 		return nil, err
 	case environment == nil:
-		return refused(clusterpoolv1alpha1.ReasonNotASession,
+		return refused(clusterpoolv1alpha1.ClusterClaimReasonNotASession,
 			"The namespace %s is not a workshop namespace: no WorkshopEnvironment of its name exists.", claim.Namespace), nil
 	case environment.GetDeletionTimestamp() != nil:
-		return refused(clusterpoolv1alpha1.ReasonNotASession,
+		return refused(clusterpoolv1alpha1.ClusterClaimReasonNotASession,
 			"The WorkshopEnvironment %s is being deleted.", claim.Namespace), nil
 	}
 
@@ -140,14 +140,14 @@ func (r *ClusterClaimReconciler) checkSession(ctx context.Context, claim *cluste
 	case err != nil:
 		return nil, err
 	case session == nil:
-		return refused(clusterpoolv1alpha1.ReasonNotASession,
+		return refused(clusterpoolv1alpha1.ClusterClaimReasonNotASession,
 			"The claim is named after no WorkshopSession: no WorkshopSession %s exists.", claim.Name), nil
 	case sessionEnvironment(session) != claim.Namespace:
-		return refused(clusterpoolv1alpha1.ReasonNotASession,
+		return refused(clusterpoolv1alpha1.ClusterClaimReasonNotASession,
 			"The WorkshopSession %s is a session of the WorkshopEnvironment %s, not of %s.",
 			claim.Name, sessionEnvironment(session), claim.Namespace), nil
 	case session.GetDeletionTimestamp() != nil:
-		return refused(clusterpoolv1alpha1.ReasonNotASession,
+		return refused(clusterpoolv1alpha1.ClusterClaimReasonNotASession,
 			"The WorkshopSession %s is being deleted.", claim.Name), nil
 	}
 	return nil, nil
@@ -183,7 +183,7 @@ func educatesObject(gvk schema.GroupVersionKind) *unstructured.Unstructured {
 // refused returns a claim's Authorized condition when a check refuses it.
 func refused(reason, format string, args ...any) *metav1.Condition {
 	return &metav1.Condition{
-		Type:    clusterpoolv1alpha1.ConditionAuthorized,
+		Type:    clusterpoolv1alpha1.ClusterClaimConditionAuthorized,
 		Status:  metav1.ConditionFalse,
 		Reason:  reason,
 		Message: fmt.Sprintf(format, args...),
@@ -194,9 +194,9 @@ func refused(reason, format string, args ...any) *metav1.Condition {
 // check admits it. A bound claim keeps it: the checks apply before binding.
 func authorizedCondition(claim *clusterpoolv1alpha1.ClusterClaim) *metav1.Condition {
 	return &metav1.Condition{
-		Type:   clusterpoolv1alpha1.ConditionAuthorized,
+		Type:   clusterpoolv1alpha1.ClusterClaimConditionAuthorized,
 		Status: metav1.ConditionTrue,
-		Reason: clusterpoolv1alpha1.ReasonAuthorized,
+		Reason: clusterpoolv1alpha1.ClusterClaimReasonAuthorized,
 		Message: fmt.Sprintf("The claim is a live session's, and the cluster pool %s admits it.",
 			claim.Spec.Pool),
 	}

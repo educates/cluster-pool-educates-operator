@@ -76,56 +76,64 @@ type ClusterClaimStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
-// ConditionAuthorized is a claim's condition that it may bind a cluster
-// pod: it is a live session's, and its pool admits it. A claim is checked
-// until it binds, and a bound claim stays authorized.
-const ConditionAuthorized = "Authorized"
+// ClusterClaimConditionAuthorized is a claim's condition that it may bind
+// a cluster pod: it is a live session's, and its pool admits it. A claim is
+// checked until it binds, and a bound claim stays authorized.
+const ClusterClaimConditionAuthorized = "Authorized"
 
 // The reasons of a claim's Authorized condition.
 const (
-	// ReasonAuthorized: the claim is a live session's, and its pool admits
-	// it.
-	ReasonAuthorized = "Authorized"
-	// ReasonNotASession: the claim is not a live session's. Its namespace
-	// is no workshop namespace, or it is named after no WorkshopSession of
-	// that namespace's WorkshopEnvironment, or either is being deleted.
-	ReasonNotASession = "NotASession"
-	// ReasonPoolNotFound: the claim's pool does not exist, or is being
-	// deleted.
-	ReasonPoolNotFound = "PoolNotFound"
-	// ReasonAwaitingAuthorization: the claim's pool does not admit it: its
-	// namespace's labels do not match the pool's namespace selector, or it
-	// does not present the pool's shared secret.
-	ReasonAwaitingAuthorization = "AwaitingAuthorization"
+	// ClusterClaimReasonAuthorized: the claim is a live session's, and its
+	// pool admits it.
+	ClusterClaimReasonAuthorized = "Authorized"
+	// ClusterClaimReasonNotASession: the claim is not a live session's. Its
+	// namespace is no workshop namespace, or it is named after no
+	// WorkshopSession of that namespace's WorkshopEnvironment, or either is
+	// being deleted.
+	ClusterClaimReasonNotASession = "NotASession"
+	// ClusterClaimReasonPoolNotFound: the claim's pool does not exist, or is
+	// being deleted.
+	ClusterClaimReasonPoolNotFound = "PoolNotFound"
+	// ClusterClaimReasonAwaitingAuthorization: the claim's pool does not
+	// admit it: its namespace's labels do not match the pool's namespace
+	// selector, or it does not present the pool's shared secret.
+	ClusterClaimReasonAwaitingAuthorization = "AwaitingAuthorization"
 )
 
-// ConditionBound is a claim's condition that it is bound to a cluster pod.
-const ConditionBound = "Bound"
+// ClusterClaimConditionBound is a claim's condition that it is bound to a
+// cluster pod.
+const ClusterClaimConditionBound = "Bound"
+
+// ClusterClaimConditionReady is a claim's condition that its cluster pod is
+// ready and its Secret written.
+const ClusterClaimConditionReady = "Ready"
 
 // The reasons of a claim's Bound and Ready conditions.
 const (
-	// ReasonBound: the claim is bound to a cluster pod.
-	ReasonBound = "Bound"
-	// ReasonNotAuthorized: the claim binds no cluster pod until it is
-	// authorized.
-	ReasonNotAuthorized = "NotAuthorized"
-	// ReasonPoolFull: the claim's pool has no unclaimed cluster pod to
-	// bind, and its maximum leaves no room for another.
-	ReasonPoolFull = "PoolFull"
-	// ReasonNotBound: the claim is bound to no cluster pod yet, so it
-	// cannot be ready.
-	ReasonNotBound = "NotBound"
-	// ReasonSecretWritten: the claim's cluster pod is ready and the claim's
-	// Secret is written.
-	ReasonSecretWritten = "SecretWritten"
-	// ReasonClusterPodFailed: the claim's cluster pod failed after the claim
-	// was ready, so the claim is Failed. It is also the reason of the event
-	// on a claim whose cluster pod failed before it was ready, which binds
-	// another.
-	ReasonClusterPodFailed = "ClusterPodFailed"
-	// ReasonPoolDeleted: the claim's pool was deleted, and the claim's
-	// cluster pod with it, so the claim is Failed.
-	ReasonPoolDeleted = "PoolDeleted"
+	// ClusterClaimReasonBound: the claim is bound to a cluster pod.
+	ClusterClaimReasonBound = "Bound"
+	// ClusterClaimReasonNotAuthorized: the claim binds no cluster pod until
+	// it is authorized.
+	ClusterClaimReasonNotAuthorized = "NotAuthorized"
+	// ClusterClaimReasonPoolFull: the claim's pool has no unclaimed cluster
+	// pod to bind, and its maximum leaves no room for another.
+	ClusterClaimReasonPoolFull = "PoolFull"
+	// ClusterClaimReasonNotBound: the claim is bound to no cluster pod yet,
+	// so it cannot be ready.
+	ClusterClaimReasonNotBound = "NotBound"
+	// ClusterClaimReasonStarting: the claim's cluster pod is still starting.
+	ClusterClaimReasonStarting = "Starting"
+	// ClusterClaimReasonSecretWritten: the claim's cluster pod is ready and
+	// the claim's Secret is written.
+	ClusterClaimReasonSecretWritten = "SecretWritten"
+	// ClusterClaimReasonClusterPodFailed: the claim's cluster pod failed
+	// after the claim was ready, so the claim is Failed. It is also the
+	// reason of the event on a claim whose cluster pod failed before it was
+	// ready, which binds another.
+	ClusterClaimReasonClusterPodFailed = "ClusterPodFailed"
+	// ClusterClaimReasonPoolDeleted: the claim's pool was deleted, and the
+	// claim's cluster pod with it, so the claim is Failed.
+	ClusterClaimReasonPoolDeleted = "PoolDeleted"
 )
 
 // ClusterClaim is a session's request for a cluster pod from one cluster

@@ -16,8 +16,8 @@ import (
 // events.
 const eventReportingController = "clusterpool.operators.educates.dev/operator"
 
-// Options configures the operator's controllers.
-type Options struct {
+// OperatorOptions configures the operator's controllers.
+type OperatorOptions struct {
 	// ClusterPodNamespace is the namespace the cluster pods run in, which
 	// the chart creates.
 	ClusterPodNamespace string
@@ -35,7 +35,7 @@ type Options struct {
 // CacheOptions returns the manager's cache options. The operator's grants
 // on pods, Services, NetworkPolicies and Secrets are in the cluster pods'
 // namespace alone, so it caches them there alone.
-func CacheOptions(options Options) cache.Options {
+func CacheOptions(options OperatorOptions) cache.Options {
 	inClusterPodNamespace := cache.ByObject{
 		Namespaces: map[string]cache.Config{options.ClusterPodNamespace: {}},
 	}
@@ -50,7 +50,7 @@ func CacheOptions(options Options) cache.Options {
 }
 
 // SetupWithManager registers every controller of the operator.
-func SetupWithManager(mgr ctrl.Manager, options Options) error {
+func SetupWithManager(mgr ctrl.Manager, options OperatorOptions) error {
 	recorder := mgr.GetEventRecorder(eventReportingController)
 	pods := &clusterPods{
 		client:    mgr.GetClient(),

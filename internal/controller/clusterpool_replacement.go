@@ -18,9 +18,9 @@ import (
 	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
 )
 
-// reasonClusterPodFailed is the reason of the event on a pool when one of
-// its cluster pods fails, and is deleted for it.
-const reasonClusterPodFailed = "ClusterPodFailed"
+// poolEventReasonClusterPodFailed is the reason of the event on a pool when
+// one of its cluster pods fails, and is deleted for it.
+const poolEventReasonClusterPodFailed = "ClusterPodFailed"
 
 // retire deletes the cluster pods a pool no longer keeps: those that
 // failed, claimed ones included, and unclaimed ones of an older template
@@ -76,7 +76,7 @@ func (r *ClusterPoolReconciler) deleteFailed(ctx context.Context, pool *clusterp
 			continue
 		}
 		log.Info("deleted a failed cluster pod", "pod", pod.Name, "failure", failure)
-		r.Recorder.Eventf(pool, pod, corev1.EventTypeWarning, reasonClusterPodFailed, actionDelete, "%s", failure)
+		r.Recorder.Eventf(pool, pod, corev1.EventTypeWarning, poolEventReasonClusterPodFailed, actionDelete, "%s", failure)
 	}
 	return left, next, nil
 }

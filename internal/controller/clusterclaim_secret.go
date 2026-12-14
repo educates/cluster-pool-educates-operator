@@ -117,8 +117,8 @@ func claimSecret(claim *clusterpoolv1alpha1.ClusterClaim, pod *corev1.Pod, cas *
 	}, nil
 }
 
-// cas reads the CAs of a cluster pod from its CA Secret.
-func (c *clusterPods) cas(ctx context.Context, pod *corev1.Pod) (*clusterPodCAs, error) {
+// readCAs reads the CAs of a cluster pod from its CA Secret.
+func (c *clusterPods) readCAs(ctx context.Context, pod *corev1.Pod) (*clusterPodCAs, error) {
 	secret := &corev1.Secret{}
 	name := types.NamespacedName{Namespace: pod.Namespace, Name: caSecretName(pod.Name)}
 	if err := c.apiReader.Get(ctx, name, secret); err != nil {

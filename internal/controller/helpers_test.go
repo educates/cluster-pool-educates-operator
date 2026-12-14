@@ -51,7 +51,7 @@ func startManager() (stop func()) {
 	ensureNamespaceExists(clusterPodNamespace)
 	ensureNamespaceExists(workshopNamespace)
 
-	options := Options{
+	options := OperatorOptions{
 		ClusterPodNamespace: clusterPodNamespace,
 		ReleaseTimeout:      testReleaseTimeout,
 		SweepInterval:       testSweepInterval,

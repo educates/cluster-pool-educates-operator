@@ -71,13 +71,13 @@ func (r *ClusterClaimReconciler) lostClusterPod(ctx context.Context, claim *clus
 	err = r.APIReader.Get(ctx, types.NamespacedName{Name: claim.Spec.Pool}, pool)
 	switch {
 	case apierrors.IsNotFound(err) || err == nil && !pool.DeletionTimestamp.IsZero():
-		failure.reason = clusterpoolv1alpha1.ReasonPoolDeleted
+		failure.reason = clusterpoolv1alpha1.ClusterClaimReasonPoolDeleted
 		failure.message = fmt.Sprintf("The cluster pool %s was deleted, and its cluster pod %s with it. "+
 			"The claim binds no other.", claim.Spec.Pool, failure.clusterPod)
 	case err != nil:
 		return nil, err
 	case secret != nil:
-		failure.reason = clusterpoolv1alpha1.ReasonClusterPodFailed
+		failure.reason = clusterpoolv1alpha1.ClusterClaimReasonClusterPodFailed
 		failure.message = fmt.Sprintf("Cluster pod %s failed after the claim was ready. The claim binds no other: "+
 			"its claimant holds credentials for that pod alone, so only a new session repairs it.", failure.clusterPod)
 	default:
@@ -114,7 +114,7 @@ func (r *ClusterClaimReconciler) fail(ctx context.Context, claim *clusterpoolv1a
 	status.Phase = clusterpoolv1alpha1.ClusterClaimFailed
 	status.ClusterPod, status.SecretName = failure.clusterPod, failure.secretName
 	status.ObservedGeneration = claim.Generation
-	for _, conditionType := range []string{clusterpoolv1alpha1.ConditionBound, clusterpoolv1alpha1.ConditionReady} {
+	for _, conditionType := range []string{clusterpoolv1alpha1.ClusterClaimConditionBound, clusterpoolv1alpha1.ClusterClaimConditionReady} {
 		meta.SetStatusCondition(&status.Conditions, metav1.Condition{
 			Type:               conditionType,
 			Status:             metav1.ConditionFalse,
@@ -141,7 +141,7 @@ func (r *ClusterClaimReconciler) recordLostClusterPod(original, claim *clusterpo
 		return
 	}
 	r.Recorder.Eventf(claim, clusterPodReference(lost, r.pods.namespace), corev1.EventTypeWarning,
-		clusterpoolv1alpha1.ReasonClusterPodFailed, actionBind,
+		clusterpoolv1alpha1.ClusterClaimReasonClusterPodFailed, actionBind,
 		"Cluster pod %s failed before it was ready, so the claim binds another.", lost)
 }
 

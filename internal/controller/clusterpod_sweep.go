@@ -20,9 +20,9 @@ import (
 // given another interval.
 const DefaultSweepInterval = time.Minute
 
-// reasonClusterPodSwept is the reason of the event on a pool whose cluster
-// pod the sweep deletes, whose action is actionDelete.
-const reasonClusterPodSwept = "ClusterPodSwept"
+// poolEventReasonClusterPodSwept is the reason of the event on a pool whose
+// cluster pod the sweep deletes, whose action is actionDelete.
+const poolEventReasonClusterPodSwept = "ClusterPodSwept"
 
 // clusterPodSweep deletes, at each interval, the claimed cluster pods whose
 // claim no longer exists. A claim's release deletes its cluster pod when
@@ -77,7 +77,7 @@ func (c *clusterPods) sweep(ctx context.Context) error {
 			continue
 		}
 		if pool := poolOf(pod); pool != nil {
-			c.recorder.Eventf(pool, pod, corev1.EventTypeWarning, reasonClusterPodSwept, actionDelete,
+			c.recorder.Eventf(pool, pod, corev1.EventTypeWarning, poolEventReasonClusterPodSwept, actionDelete,
 				"Deleted cluster pod %s, whose claim %s/%s is gone", pod.Name,
 				pod.Labels[clusterpoolv1alpha1.LabelClaimNamespace], pod.Labels[clusterpoolv1alpha1.LabelClaimName])
 		}

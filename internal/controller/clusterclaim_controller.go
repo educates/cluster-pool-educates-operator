@@ -29,8 +29,8 @@ const claimPoolField = "spec.pool"
 // The action of the events on a claim about its binding, and the reason of
 // the one on its becoming ready, whose action is actionReady.
 const (
-	actionBind  = "Bind"
-	reasonReady = "Ready"
+	actionBind            = "Bind"
+	claimEventReasonReady = "Ready"
 )
 
 // claimWorkers is how many claims are reconciled at once.
@@ -101,11 +101,11 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 		var pool *clusterpoolv1alpha1.ClusterPool
 		if pool, authorized, err = r.authorize(ctx, claim); pool == nil || err != nil {
-			unbound = unboundCondition(clusterpoolv1alpha1.ReasonNotAuthorized,
+			unbound = unboundCondition(clusterpoolv1alpha1.ClusterClaimReasonNotAuthorized,
 				"The claim binds a cluster pod once it is authorized.")
 			return err
 		}
-		pod, unbound, err = r.bind(ctx, claim, pool)
+		pod, unbound, err = r.bindClusterPod(ctx, claim, pool)
 		return err
 	})
 	if err != nil {
@@ -131,11 +131,11 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	return recheck(authorized), nil
 }
 
-// bind binds an admitted claim to the unclaimed cluster pod of its pool
-// nearest to ready, of those the pool keeps, or to a new one when it has
+// bindClusterPod binds an admitted claim to the unclaimed cluster pod of its
+// pool nearest to ready, of those the pool keeps, or to a new one when it has
 // none and is below its maximum. When it binds none, it returns the claim's
 // Bound condition saying why.
-func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim,
+func (r *ClusterClaimReconciler) bindClusterPod(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim,
 	pool *clusterpoolv1alpha1.ClusterPool) (*corev1.Pod, *metav1.Condition, error) {
 	pods, _, err := r.pods.ofPool(ctx, pool)
 	if err != nil {
@@ -149,7 +149,7 @@ func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1a
 		}
 	}
 	if candidate != nil {
-		if err := r.pods.bind(ctx, candidate, claim); err != nil {
+		if err := r.pods.writeBinding(ctx, candidate, claim); err != nil {
 			return nil, nil, fmt.Errorf("bind the cluster pod %s: %w", candidate.Name, err)
 		}
 		return candidate, nil, nil
@@ -159,7 +159,7 @@ func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1a
 	if err != nil || pod != nil {
 		return pod, nil, err
 	}
-	return nil, unboundCondition(clusterpoolv1alpha1.ReasonPoolFull, fmt.Sprintf(
+	return nil, unboundCondition(clusterpoolv1alpha1.ClusterClaimReasonPoolFull, fmt.Sprintf(
 		"The cluster pool %s has no unclaimed cluster pod to bind, and its maximum of %d leaves no room for another.",
 		pool.Name, pool.Spec.Maximum)), nil
 }
@@ -191,7 +191,7 @@ func (r *ClusterClaimReconciler) ensureSecret(ctx context.Context, claim *cluste
 		return false, client.IgnoreNotFound(err)
 	}
 
-	cas, err := r.pods.cas(ctx, pod)
+	cas, err := r.pods.readCAs(ctx, pod)
 	if err != nil {
 		return false, err
 	}
@@ -215,7 +215,7 @@ func lostRace(err error) bool {
 // cluster pod.
 func unboundCondition(reason, message string) *metav1.Condition {
 	return &metav1.Condition{
-		Type:    clusterpoolv1alpha1.ConditionBound,
+		Type:    clusterpoolv1alpha1.ClusterClaimConditionBound,
 		Status:  metav1.ConditionFalse,
 		Reason:  reason,
 		Message: message,
@@ -249,26 +249,26 @@ func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *cluste
 	status.Phase, status.ClusterPod, status.SecretName = clusterpoolv1alpha1.ClusterClaimPending, "", ""
 	bound := unbound
 	ready := metav1.Condition{
-		Type:    clusterpoolv1alpha1.ConditionReady,
+		Type:    clusterpoolv1alpha1.ClusterClaimConditionReady,
 		Status:  metav1.ConditionFalse,
-		Reason:  clusterpoolv1alpha1.ReasonNotBound,
+		Reason:  clusterpoolv1alpha1.ClusterClaimReasonNotBound,
 		Message: "The claim is bound to no cluster pod yet.",
 	}
 	if pod != nil {
 		status.Phase, status.ClusterPod = clusterpoolv1alpha1.ClusterClaimBound, pod.Name
 		bound = &metav1.Condition{
-			Type:    clusterpoolv1alpha1.ConditionBound,
+			Type:    clusterpoolv1alpha1.ClusterClaimConditionBound,
 			Status:  metav1.ConditionTrue,
-			Reason:  clusterpoolv1alpha1.ReasonBound,
+			Reason:  clusterpoolv1alpha1.ClusterClaimReasonBound,
 			Message: fmt.Sprintf("Bound to cluster pod %s.", pod.Name),
 		}
-		ready.Reason = clusterpoolv1alpha1.ReasonStarting
+		ready.Reason = clusterpoolv1alpha1.ClusterClaimReasonStarting
 		ready.Message = fmt.Sprintf("Cluster pod %s is starting.", pod.Name)
 	}
 	if written {
 		status.Phase, status.SecretName = clusterpoolv1alpha1.ClusterClaimReady, claimSecretName(claim)
 		ready.Status = metav1.ConditionTrue
-		ready.Reason = clusterpoolv1alpha1.ReasonSecretWritten
+		ready.Reason = clusterpoolv1alpha1.ClusterClaimReasonSecretWritten
 		ready.Message = fmt.Sprintf("Cluster pod %s is ready, and the Secret %s holds what the claimant needs to use it.",
 			pod.Name, status.SecretName)
 	}
@@ -294,16 +294,16 @@ func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *cluste
 		return fmt.Errorf("update the status: %w", err)
 	}
 
-	r.recordAuthorization(claim, meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ConditionAuthorized), authorized)
+	r.recordAuthorization(claim, meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ClusterClaimConditionAuthorized), authorized)
 	r.recordLostClusterPod(original, claim)
 	// A claim its checks refuse has the refusal's event alone.
-	previous := meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ConditionBound)
-	if bound.Reason != clusterpoolv1alpha1.ReasonNotAuthorized &&
+	previous := meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ClusterClaimConditionBound)
+	if bound.Reason != clusterpoolv1alpha1.ClusterClaimReasonNotAuthorized &&
 		(previous == nil || previous.Reason != bound.Reason || original.Status.ClusterPod != status.ClusterPod) {
 		r.recordBinding(claim, pod, bound)
 	}
-	if written && !meta.IsStatusConditionTrue(original.Status.Conditions, clusterpoolv1alpha1.ConditionReady) {
-		r.Recorder.Eventf(claim, pod, corev1.EventTypeNormal, reasonReady, actionReady,
+	if written && !meta.IsStatusConditionTrue(original.Status.Conditions, clusterpoolv1alpha1.ClusterClaimConditionReady) {
+		r.Recorder.Eventf(claim, pod, corev1.EventTypeNormal, claimEventReasonReady, actionReady,
 			"Cluster pod %s is ready, and the Secret %s holds what the claimant needs to use it.", pod.Name, status.SecretName)
 	}
 	return nil

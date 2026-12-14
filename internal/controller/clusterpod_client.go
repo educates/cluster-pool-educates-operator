@@ -67,7 +67,7 @@ func (c *clusterPods) create(ctx context.Context, pool *clusterpoolv1alpha1.Clus
 		}
 		break
 	}
-	c.recorder.Eventf(pool, pod, corev1.EventTypeNormal, reasonClusterPodCreated, actionCreate,
+	c.recorder.Eventf(pool, pod, corev1.EventTypeNormal, poolEventReasonClusterPodCreated, actionCreate,
 		"Created cluster pod %s", pod.Name)
 	return pod, c.ensureObjects(ctx, pod)
 }
@@ -186,11 +186,11 @@ func (c *clusterPods) boundTo(ctx context.Context, claim *clusterpoolv1alpha1.Cl
 	return nil, nil
 }
 
-// bind binds an unclaimed cluster pod to a claim by writing the claim's
-// namespace, name and UID into the pod's labels. The write carries the
-// resource version the pod was read at, so it fails with a conflict when
+// writeBinding binds an unclaimed cluster pod to a claim by writing the
+// claim's namespace, name and UID into the pod's labels. The write carries
+// the resource version the pod was read at, so it fails with a conflict when
 // the pod changed since, and two claims never bind one pod.
-func (c *clusterPods) bind(ctx context.Context, pod *corev1.Pod, claim *clusterpoolv1alpha1.ClusterClaim) error {
+func (c *clusterPods) writeBinding(ctx context.Context, pod *corev1.Pod, claim *clusterpoolv1alpha1.ClusterClaim) error {
 	patch := client.MergeFromWithOptions(pod.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	maps.Copy(pod.Labels, bindingLabels(claim))
 	return c.client.Patch(ctx, pod, patch)

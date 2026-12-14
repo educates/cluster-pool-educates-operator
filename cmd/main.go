@@ -88,7 +88,7 @@ func main() {
 			"release-timeout", releaseTimeout.String(), "sweep-interval", sweepInterval.String())
 		os.Exit(1)
 	}
-	options := controller.Options{
+	options := controller.OperatorOptions{
 		ClusterPodNamespace: clusterPodNamespace,
 		ReleaseTimeout:      releaseTimeout,
 		SweepInterval:       sweepInterval,

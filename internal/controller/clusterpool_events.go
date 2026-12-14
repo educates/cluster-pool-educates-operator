@@ -18,9 +18,9 @@ import (
 // The reasons of the events on a pool, one for each moment of a cluster
 // pod's life, and the actions they report.
 const (
-	reasonClusterPodCreated = "ClusterPodCreated"
-	reasonClusterPodReady   = "ClusterPodReady"
-	reasonClusterPodDeleted = "ClusterPodDeleted"
+	poolEventReasonClusterPodCreated = "ClusterPodCreated"
+	poolEventReasonClusterPodReady   = "ClusterPodReady"
+	poolEventReasonClusterPodDeleted = "ClusterPodDeleted"
 
 	actionCreate = "Create"
 	actionReady  = "Ready"
@@ -46,7 +46,7 @@ func clusterPodEventHandler(recorder events.EventRecorder) handler.EventHandler 
 			oldPod, oldOK := e.ObjectOld.(*corev1.Pod)
 			newPod, newOK := e.ObjectNew.(*corev1.Pod)
 			if oldOK && newOK && !isReady(oldPod) && isReady(newPod) {
-				recorder.Eventf(pool, newPod, corev1.EventTypeNormal, reasonClusterPodReady, actionReady,
+				recorder.Eventf(pool, newPod, corev1.EventTypeNormal, poolEventReasonClusterPodReady, actionReady,
 					"Cluster pod %s is ready", newPod.Name)
 			}
 			enqueuePool(e.ObjectNew, q)
@@ -56,7 +56,7 @@ func clusterPodEventHandler(recorder events.EventRecorder) handler.EventHandler 
 			if pool == nil {
 				return
 			}
-			recorder.Eventf(pool, e.Object, corev1.EventTypeNormal, reasonClusterPodDeleted, actionDelete,
+			recorder.Eventf(pool, e.Object, corev1.EventTypeNormal, poolEventReasonClusterPodDeleted, actionDelete,
 				"Cluster pod %s was deleted", e.Object.GetName())
 			enqueuePool(e.Object, q)
 		},

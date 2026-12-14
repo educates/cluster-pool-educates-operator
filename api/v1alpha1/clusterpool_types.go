@@ -155,21 +155,19 @@ type ClusterPoolStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
-// ConditionReady is a pool's condition that it has its warm count of warm
-// cluster pods, and a claim's that its cluster pod is ready and its Secret
-// written.
-const ConditionReady = "Ready"
+// ClusterPoolConditionReady is a pool's condition that it has its warm
+// count of warm cluster pods.
+const ClusterPoolConditionReady = "Ready"
 
 // The reasons of a pool's Ready condition.
 const (
-	// ReasonWarm: every pod of the warm count is warm.
-	ReasonWarm = "Warm"
-	// ReasonStarting: pods of the warm count are still starting. On a
-	// claim's Ready condition, its cluster pod is.
-	ReasonStarting = "Starting"
-	// ReasonAtMaximum: claimed pods, and pods being deleted, fill so much
-	// of the maximum that the pool cannot keep its warm count.
-	ReasonAtMaximum = "AtMaximum"
+	// ClusterPoolReasonWarm: every pod of the warm count is warm.
+	ClusterPoolReasonWarm = "Warm"
+	// ClusterPoolReasonStarting: pods of the warm count are still starting.
+	ClusterPoolReasonStarting = "Starting"
+	// ClusterPoolReasonAtMaximum: claimed pods, and pods being deleted,
+	// fill so much of the maximum that the pool cannot keep its warm count.
+	ClusterPoolReasonAtMaximum = "AtMaximum"
 )
 
 // ClusterPool keeps the cluster pods of one kind of cluster, between a warm

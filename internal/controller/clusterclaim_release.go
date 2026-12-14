@@ -30,9 +30,9 @@ const releaseRetry = 5 * time.Second
 // The reasons of the events on a claim about its release, and the action
 // they report.
 const (
-	reasonReleased        = "Released"
-	reasonReleaseTimedOut = "ReleaseTimedOut"
-	actionRelease         = "Release"
+	claimEventReasonReleased        = "Released"
+	claimEventReasonReleaseTimedOut = "ReleaseTimedOut"
+	actionRelease                   = "Release"
 )
 
 // Adding and removing the release finalizer updates the claim itself.
@@ -79,11 +79,11 @@ func (r *ClusterClaimReconciler) release(ctx context.Context, claim *clusterpool
 		// then finds it gone.
 		return ctrl.Result{RequeueAfter: remaining}, nil
 	case err != nil:
-		r.Recorder.Eventf(claim, nil, corev1.EventTypeWarning, reasonReleaseTimedOut, actionRelease,
+		r.Recorder.Eventf(claim, nil, corev1.EventTypeWarning, claimEventReasonReleaseTimedOut, actionRelease,
 			"The claim's release did not finish within %s: %v. The claim goes without waiting longer.",
 			r.ReleaseTimeout, err)
 	case len(left) > 0:
-		r.Recorder.Eventf(claim, &left[0], corev1.EventTypeWarning, reasonReleaseTimedOut, actionRelease,
+		r.Recorder.Eventf(claim, &left[0], corev1.EventTypeWarning, claimEventReasonReleaseTimedOut, actionRelease,
 			"Cluster pod %s is not gone %s after the claim was deleted. The claim goes without waiting longer.",
 			left[0].Name, r.ReleaseTimeout)
 	}
@@ -112,7 +112,7 @@ func (r *ClusterClaimReconciler) deleteClusterPods(ctx context.Context, claim *c
 		if err := r.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); client.IgnoreNotFound(err) != nil {
 			return pods, fmt.Errorf("delete the cluster pod %s: %w", pod.Name, err)
 		}
-		r.Recorder.Eventf(claim, pod, corev1.EventTypeNormal, reasonReleased, actionRelease,
+		r.Recorder.Eventf(claim, pod, corev1.EventTypeNormal, claimEventReasonReleased, actionRelease,
 			"Deleted cluster pod %s, and with it everything made for it, as the claim goes.", pod.Name)
 	}
 	return pods, nil

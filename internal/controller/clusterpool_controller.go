@@ -129,17 +129,17 @@ func (r *ClusterPoolReconciler) updateStatus(ctx context.Context, pool *clusterp
 func readyCondition(pool *clusterpoolv1alpha1.ClusterPool, deleting int32) metav1.Condition {
 	spec, status := pool.Spec, pool.Status
 	condition := metav1.Condition{
-		Type:               clusterpoolv1alpha1.ConditionReady,
+		Type:               clusterpoolv1alpha1.ClusterPoolConditionReady,
 		ObservedGeneration: pool.Generation,
 	}
 	switch {
 	case status.WarmPods >= spec.Warm:
 		condition.Status = metav1.ConditionTrue
-		condition.Reason = clusterpoolv1alpha1.ReasonWarm
+		condition.Reason = clusterpoolv1alpha1.ClusterPoolReasonWarm
 		condition.Message = fmt.Sprintf("All %d warm cluster pods are ready.", spec.Warm)
 	case status.WarmPods+status.StartingPods < spec.Warm:
 		condition.Status = metav1.ConditionFalse
-		condition.Reason = clusterpoolv1alpha1.ReasonAtMaximum
+		condition.Reason = clusterpoolv1alpha1.ClusterPoolReasonAtMaximum
 		taken := fmt.Sprintf("%d cluster pods are claimed", status.ClaimedPods)
 		if deleting > 0 {
 			taken += fmt.Sprintf(" and %d being deleted", deleting)
@@ -148,7 +148,7 @@ func readyCondition(pool *clusterpoolv1alpha1.ClusterPool, deleting int32) metav
 			taken, spec.Maximum, max(spec.Maximum-status.ClaimedPods-deleting, 0), spec.Warm)
 	default:
 		condition.Status = metav1.ConditionFalse
-		condition.Reason = clusterpoolv1alpha1.ReasonStarting
+		condition.Reason = clusterpoolv1alpha1.ClusterPoolReasonStarting
 		condition.Message = fmt.Sprintf("%d of %d warm cluster pods are ready, %d starting.",
 			status.WarmPods, spec.Warm, status.StartingPods)
 	}
