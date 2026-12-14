@@ -20,9 +20,12 @@ and why the operator mints every certificate
 What a cluster pod image must do is in
 [the cluster pod image contract](docs/cluster-pod-image-contract.md),
 how a Platform administrator writes a cluster pool is in
-[Writing a cluster pool](docs/writing-a-cluster-pool.md), and how a
+[Writing a cluster pool](docs/writing-a-cluster-pool.md), how a
 cluster claim is bound and what its Secret holds is in
-[Cluster claims and their Secrets](docs/cluster-claims.md).
+[Cluster claims and their Secrets](docs/cluster-claims.md), and how a
+Workshop author writes a Workshop that claims a cluster, and sets the
+training portal that hosts it, is in
+[Writing a Workshop that claims a cluster](docs/writing-a-workshop-that-claims-a-cluster.md).
 
 ## Repository layout
 
