@@ -163,3 +163,14 @@ kubectl delete namespace cluster-pool-system
 Uninstalling deletes the cluster pods' namespace, and with it every
 cluster pod in it. Helm leaves the release's namespace, which the second
 command deletes.
+
+Each cluster claim carries the operator's finalizer
+`clusterpool.operators.educates.dev/release`, which only the operator
+removes, so uninstall it once no session holds a claim. A claim deleted
+after the operator is gone waits for good, until its finalizer is
+removed by hand:
+
+```sh
+kubectl patch clusterclaim lab-kagent-w01-x7k2 --namespace lab-kagent-w01 \
+  --type json --patch '[{"op": "remove", "path": "/metadata/finalizers"}]'
+```

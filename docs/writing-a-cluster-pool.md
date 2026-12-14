@@ -205,8 +205,11 @@ its demand.
 
 The pool's events follow its cluster pods, one for each pod created,
 ready or deleted, `ClusterPodCreated`, `ClusterPodReady` and
-`ClusterPodDeleted`, each naming the pod. `kubectl describe` lists them
-under the pool's status:
+`ClusterPodDeleted`, each naming the pod. A cluster pod the sweep deletes,
+because its claim went without its release, also has `ClusterPodSwept`, a
+warning naming the claim; [Cluster claims](cluster-claims.md#when-a-claim-goes)
+describes the sweep. `kubectl describe` lists them under the pool's
+status:
 
 ```sh
 kubectl describe clusterpool base

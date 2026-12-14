@@ -6,9 +6,10 @@ ready, writes the claim's Secret beside the claim, holding everything the
 session needs to use the cluster: a kubeconfig for the kind cluster, the
 Docker client's certificates and `DOCKER_HOST`.
 
-This page describes a claim, how it is bound, what its status and events
-say, and the keys of its Secret. How a Platform administrator writes the
-pool a claim takes from is in [Writing a cluster pool](writing-a-cluster-pool.md).
+This page describes a claim, how it is bound, the keys of its Secret,
+what happens when it goes, and what its status and events say. How a
+Platform administrator writes the pool a claim takes from is in
+[Writing a cluster pool](writing-a-cluster-pool.md).
 
 ## A claim
 
@@ -147,6 +148,39 @@ spec:
 The Secret is the claim's: it goes when the claim goes. A claim whose
 Secret exists keeps it, so a restarted operator mints nothing again.
 
+## When a claim goes
+
+A session's namespace owns the session's session objects, so a session's
+claim goes when the session ends and Educates deletes that namespace. The
+claim's release then deletes its cluster pod, and with the pod everything
+made for it, its Service, NetworkPolicy and Secrets, which the pod owns.
+The claim's Secret goes with the claim. A cluster pod serves one session,
+so the pool starts a fresh one in its place, within its maximum.
+
+The operator puts the finalizer `clusterpool.operators.educates.dev/release`
+on a claim before it binds it, so a claim being deleted waits for its
+release:
+
+1. The operator deletes the claim's cluster pod and records `Released` on
+   the claim, naming the pod.
+2. Once the pod is gone, the operator removes the finalizer and the claim
+   goes. A claim bound to no cluster pod goes at once.
+3. A claim whose cluster pod is still there two minutes after the claim
+   was deleted goes anyway, with a `ReleaseTimedOut` warning naming the
+   pod, so a session's namespace never waits longer for its claim. The
+   chart value `clusterClaims.releaseTimeout` sets that bound.
+
+A claim deleted without its release, because its finalizer was removed by
+hand or the operator was not running, leaves its cluster pod behind. The
+operator sweeps the cluster pods' namespace when it starts and then each
+minute, or as often as the chart value `clusterPods.sweepInterval` says.
+It deletes each claimed cluster pod whose claim no longer exists, and
+records `ClusterPodSwept` on the pod's pool. A cluster pod's binding names
+its claim's UID, so a claim made again under the same name, by a later
+session of the same name, is not taken for the claim that went, and its
+cluster pod is swept all the same. A cluster pod already being deleted is
+left to go on its own.
+
 ## Following a claim
 
 `kubectl get` shows each claim's pool, phase and cluster pod:
@@ -177,7 +211,12 @@ The claim's conditions say why it is where it is:
 
 The claim's events follow the same steps, each once as it happens:
 `PoolNotFound` and `PoolFull`, warnings, while it waits; `Bound`, naming
-its cluster pod; and `Ready`, once its Secret is written.
+its cluster pod; `Ready`, once its Secret is written; `Released`, naming
+the cluster pod its release deletes; and `ReleaseTimedOut`, a warning,
+when the claim goes without waiting longer for its cluster pod.
+Kubernetes keeps a claim's events after the claim has gone, an hour
+unless the API server is told otherwise, so a release can be followed
+once the claim is gone.
 
 ```sh
 kubectl describe clusterclaim lab-kagent-w01-m3d9 --namespace lab-kagent-w01
