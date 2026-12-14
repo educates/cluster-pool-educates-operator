@@ -1,13 +1,16 @@
 #!/bin/bash
 
-# The entrypoint of a cluster pod. In order, it enters a cgroup namespace of
-# its own, so that Docker's containers stay in the pod's cgroup; has the
-# kernel kill one process, not the whole pod, at the pod's memory limit;
-# starts Docker, listening on its port with TLS verified against the CA it is given;
-# loads the preloaded images; creates the kind cluster, whose API server
-# presents a certificate signed by the CA it is given and naming the pod's
-# Service; runs the install hooks of install.d/ with its own arguments; and
-# writes the ready marker. It then lives as long as Docker does.
+# The entrypoint of a cluster pod, which keeps the cluster pod image
+# contract, docs/cluster-pod-image-contract.md. In order, it enters a cgroup
+# namespace of its own, so that Docker's containers stay in the pod's
+# cgroup; has the kernel kill one process, not the whole pod, at the pod's
+# memory limit; starts Docker, listening on its port with TLS verified
+# against the CA it is given; loads the preloaded images; creates the kind
+# cluster from kind-config.yaml, its API server presenting a certificate
+# signed by the CA it is given and naming the pod's Service; runs the
+# install hooks of install.d/ with its own arguments; and writes the ready
+# marker. It then lives as long as Docker does. When a step fails it ends
+# with an error, naming the phase in the pod's termination message.
 #
 # What the pod is given, as environment variables, all required:
 #
@@ -19,7 +22,9 @@
 # and a Secret mounted at /etc/cluster-pod/certs holding docker-ca.pem,
 # docker-server-cert.pem, docker-server-key.pem, kind-ca.crt and
 # kind-ca.key. Docker's data root is /var/lib/docker, where the pod mounts
-# its emptyDir.
+# its emptyDir. CLUSTER_POD_KIND_NODE_IMAGE, CLUSTER_POD_DOCKER_BRIDGE_IP,
+# CLUSTER_POD_DOCKER_ADDRESS_POOL and CLUSTER_POD_DOCKER_MTU change the
+# defaults below.
 
 set -euo pipefail
 
@@ -41,7 +46,11 @@ phase() {
 on_exit() {
     local status=$? message
     [ "$status" != 0 ] || return 0
-    message="The cluster pod failed in phase ${current_phase:-before start}, with exit code $status."
+    if [ -n "$current_phase" ]; then
+        message="The cluster pod failed in phase $current_phase, with exit code $status."
+    else
+        message="The cluster pod failed before its first phase, with exit code $status."
+    fi
     log "$message" >&2
     printf '%s\n' "$message" > /dev/termination-log 2> /dev/null || :
 }
