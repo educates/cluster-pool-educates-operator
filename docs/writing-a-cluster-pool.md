@@ -145,6 +145,102 @@ storage, about 75% over the most the kubelet counted:
       sizeLimit: 12Gi
 ```
 
+### `claimAuthorization`
+
+Every claim the operator honours is a live session's: it is in a workshop
+namespace, named after a WorkshopSession of that namespace's workshop
+environment, as
+[How a claim is admitted](cluster-claims.md#how-a-claim-is-admitted)
+describes. A pool's claim authorization narrows which of those claims the
+pool admits, so that a pool kept for one Course is not used by the
+Workshops of another.
+
+| Field | Required | What it sets |
+| --- | --- | --- |
+| `claimAuthorization.namespaceSelector` | No | A label selector, of `matchLabels` and `matchExpressions`, choosing the workshop namespaces whose claims the pool admits. Absent, the pool admits every workshop namespace |
+| `claimAuthorization.sharedSecret` | No | A value a claim must present as its own `claimAuthorization.sharedSecret` for the pool to admit it. Absent, the pool asks for none |
+
+A pool with no `claimAuthorization` admits a live session's claim from
+any workshop namespace. A pool that sets both admits a claim only when
+both hold.
+
+Educates labels each workshop namespace with what it belongs to, and a
+namespace selector chooses by those labels:
+
+| Label | What it names |
+| --- | --- |
+| `training.educates.dev/workshop.name` | The Workshop the workshop environment deploys |
+| `training.educates.dev/portal.name` | The training portal the workshop environment belongs to |
+| `training.educates.dev/environment.name` | The workshop environment, which is also the namespace's name |
+
+This pool admits claims from the workshop environments of one training
+portal alone:
+
+```yaml
+spec:
+  claimAuthorization:
+    namespaceSelector:
+      matchLabels:
+        training.educates.dev/portal.name: kagent-course
+```
+
+This one admits claims from the environments of the Workshops it names,
+whichever portal deploys them:
+
+```yaml
+spec:
+  claimAuthorization:
+    namespaceSelector:
+      matchExpressions:
+        - key: training.educates.dev/workshop.name
+          operator: In
+          values:
+            - lab-kagent-a01
+            - lab-kagent-b02
+```
+
+A shared secret makes a Workshop opt in to a pool, as an Educates
+SecretImporter must present the `copyAuthorization.sharedSecret` of the
+SecretExporter or SecretCopier it takes a copy from. A pool that sets
+one admits only the claims that present the same value:
+
+```yaml
+spec:
+  claimAuthorization:
+    sharedSecret: kagent-course-2026
+```
+
+The Workshop author writes that value into the claim among the
+Workshop's session objects:
+
+```yaml
+spec:
+  session:
+    objects:
+      - apiVersion: clusterpool.operators.educates.dev/v1alpha1
+        kind: ClusterClaim
+        metadata:
+          name: $(session_name)
+          namespace: $(workshop_namespace)
+        spec:
+          pool: kagent
+          claimAuthorization:
+            sharedSecret: kagent-course-2026
+```
+
+The shared secret is kept in clear, in the pool and in every claim and
+Workshop definition that presents it, so anyone who can read those can
+learn it. It keeps a Workshop that was not written for the pool from
+taking its capacity; it does not guard the clusters themselves.
+
+A claim the pool does not admit stays `Pending` with the reason
+`AwaitingAuthorization`, and a warning event says which check refused
+it. Relabelling its namespace, or changing the pool's
+`claimAuthorization`, checks it again at once and admits it when it then
+matches. A claim already bound keeps its cluster pod when the pool's
+`claimAuthorization` changes: the checks apply only before a claim
+binds.
+
 ## What the operator makes
 
 For each cluster pod, in the cluster pods' namespace, the operator makes:
