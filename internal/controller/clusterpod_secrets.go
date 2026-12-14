@@ -28,17 +28,17 @@ type clusterPodCAs struct {
 	kind   *pki.KeyPair
 }
 
-// ensureClusterPodSecrets creates a cluster pod's two Secrets, the one
+// ensureSecrets creates a cluster pod's two Secrets, the one
 // holding its CAs and the one it mounts, if they are missing. The CAs'
 // Secret is made first and the mounted one from it, so once the mounted
 // Secret exists both do.
-func (r *ClusterPoolReconciler) ensureClusterPodSecrets(ctx context.Context, pod *corev1.Pod) error {
+func (c *clusterPods) ensureSecrets(ctx context.Context, pod *corev1.Pod) error {
 	name := types.NamespacedName{Namespace: pod.Namespace, Name: certsSecretName(pod.Name)}
-	if exists, err := r.secretExists(ctx, name); exists || err != nil {
+	if exists, err := c.secretExists(ctx, name); exists || err != nil {
 		return err
 	}
 
-	cas, err := r.ensureCASecret(ctx, pod)
+	cas, err := c.ensureCASecret(ctx, pod)
 	if err != nil {
 		return err
 	}
@@ -46,7 +46,7 @@ func (r *ClusterPoolReconciler) ensureClusterPodSecrets(ctx context.Context, pod
 	if err != nil {
 		return err
 	}
-	if err := r.Create(ctx, secret); err != nil && !apierrors.IsAlreadyExists(err) {
+	if err := c.client.Create(ctx, secret); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("create the Secret %s: %w", secret.Name, err)
 	}
 	return nil
@@ -55,10 +55,10 @@ func (r *ClusterPoolReconciler) ensureClusterPodSecrets(ctx context.Context, pod
 // secretExists reports whether a Secret exists. A Secret missing from the
 // cache is looked for on the API server before it is reported missing, so
 // a Secret just created is not minted again.
-func (r *ClusterPoolReconciler) secretExists(ctx context.Context, name types.NamespacedName) (bool, error) {
-	err := r.Get(ctx, name, &corev1.Secret{})
+func (c *clusterPods) secretExists(ctx context.Context, name types.NamespacedName) (bool, error) {
+	err := c.client.Get(ctx, name, &corev1.Secret{})
 	if apierrors.IsNotFound(err) {
-		err = r.APIReader.Get(ctx, name, &corev1.Secret{})
+		err = c.apiReader.Get(ctx, name, &corev1.Secret{})
 	}
 	if apierrors.IsNotFound(err) {
 		return false, nil
@@ -68,10 +68,10 @@ func (r *ClusterPoolReconciler) secretExists(ctx context.Context, name types.Nam
 
 // ensureCASecret returns a cluster pod's CAs, minting them into the CAs'
 // Secret if it is missing.
-func (r *ClusterPoolReconciler) ensureCASecret(ctx context.Context, pod *corev1.Pod) (*clusterPodCAs, error) {
+func (c *clusterPods) ensureCASecret(ctx context.Context, pod *corev1.Pod) (*clusterPodCAs, error) {
 	name := types.NamespacedName{Namespace: pod.Namespace, Name: caSecretName(pod.Name)}
 	secret := &corev1.Secret{}
-	err := r.APIReader.Get(ctx, name, secret)
+	err := c.apiReader.Get(ctx, name, secret)
 	if err == nil {
 		return parseCASecret(secret)
 	}
@@ -87,9 +87,9 @@ func (r *ClusterPoolReconciler) ensureCASecret(ctx context.Context, pod *corev1.
 	if err != nil {
 		return nil, err
 	}
-	err = r.Create(ctx, secret)
+	err = c.client.Create(ctx, secret)
 	if apierrors.IsAlreadyExists(err) {
-		if err := r.APIReader.Get(ctx, name, secret); err != nil {
+		if err := c.apiReader.Get(ctx, name, secret); err != nil {
 			return nil, err
 		}
 		return parseCASecret(secret)

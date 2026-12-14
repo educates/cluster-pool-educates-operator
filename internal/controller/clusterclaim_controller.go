@@ -1,0 +1,233 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
+)
+
+// claimPoolField indexes the claims by the pool they name.
+const claimPoolField = "spec.pool"
+
+// The action of the events on a claim about its binding.
+const actionBind = "Bind"
+
+// ClusterClaimReconciler binds each claim to a cluster pod of its pool.
+type ClusterClaimReconciler struct {
+	client.Client
+
+	// Recorder records events on the claims.
+	Recorder events.EventRecorder
+
+	// pods reads, creates and binds the cluster pods.
+	pods *clusterPods
+}
+
+// +kubebuilder:rbac:groups=clusterpool.operators.educates.dev,resources=clusterclaims,verbs=get;list;watch
+// +kubebuilder:rbac:groups=clusterpool.operators.educates.dev,resources=clusterclaims/status,verbs=get;update;patch
+
+func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	claim := &clusterpoolv1alpha1.ClusterClaim{}
+	if err := r.Get(ctx, req.NamespacedName, claim); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !claim.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
+
+	pod, err := r.pods.boundTo(ctx, claim)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	var unbound *metav1.Condition
+	if pod == nil {
+		if pod, unbound, err = r.bind(ctx, claim); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	return ctrl.Result{}, r.updateStatus(ctx, claim, pod, unbound)
+}
+
+// bind binds a claim to the unclaimed cluster pod of its pool nearest to
+// ready, or to a new one when it has none and is below its maximum. When it
+// binds none, it returns the claim's Bound condition saying why.
+func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) (*corev1.Pod, *metav1.Condition, error) {
+	pool := &clusterpoolv1alpha1.ClusterPool{}
+	err := r.Get(ctx, types.NamespacedName{Name: claim.Spec.Pool}, pool)
+	if apierrors.IsNotFound(err) || err == nil && !pool.DeletionTimestamp.IsZero() {
+		return nil, unboundCondition(clusterpoolv1alpha1.ReasonPoolNotFound,
+			fmt.Sprintf("The cluster pool %s does not exist.", claim.Spec.Pool)), nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	pods, err := r.pods.ofPool(ctx, pool)
+	if err != nil {
+		return nil, nil, err
+	}
+	var candidate *corev1.Pod
+	for i := range pods {
+		if !isClaimed(&pods[i]) && (candidate == nil || nearerToReady(&pods[i], candidate)) {
+			candidate = &pods[i]
+		}
+	}
+	if candidate != nil {
+		if err := r.pods.bind(ctx, candidate, claim); err != nil {
+			return nil, nil, fmt.Errorf("bind the cluster pod %s: %w", candidate.Name, err)
+		}
+		return candidate, nil, nil
+	}
+
+	pod, err := r.pods.create(ctx, pool, bindingLabels(claim))
+	if err != nil || pod != nil {
+		return pod, nil, err
+	}
+	return nil, unboundCondition(clusterpoolv1alpha1.ReasonPoolFull, fmt.Sprintf(
+		"The cluster pool %s has no unclaimed cluster pod, and its maximum of %d leaves no room for another.",
+		pool.Name, pool.Spec.Maximum)), nil
+}
+
+// unboundCondition returns a claim's Bound condition when it is bound to no
+// cluster pod.
+func unboundCondition(reason, message string) *metav1.Condition {
+	return &metav1.Condition{
+		Type:    clusterpoolv1alpha1.ConditionBound,
+		Status:  metav1.ConditionFalse,
+		Reason:  reason,
+		Message: message,
+	}
+}
+
+// nearerToReady reports whether a cluster pod is nearer to ready than
+// another: ready when the other is not, or else older, as a pod started
+// earlier is the one further through its start.
+func nearerToReady(pod, other *corev1.Pod) bool {
+	if isReady(pod) != isReady(other) {
+		return isReady(pod)
+	}
+	if !pod.CreationTimestamp.Equal(&other.CreationTimestamp) {
+		return pod.CreationTimestamp.Before(&other.CreationTimestamp)
+	}
+	return pod.Name < other.Name
+}
+
+// updateStatus mirrors a claim's binding in its status: the cluster pod
+// bound to it, or the Bound condition saying why none is. It records an
+// event when the binding changes.
+func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim, pod *corev1.Pod, unbound *metav1.Condition) error {
+	original := claim.DeepCopy()
+
+	status := &claim.Status
+	status.ObservedGeneration = claim.Generation
+	bound := unbound
+	if pod != nil {
+		status.Phase = clusterpoolv1alpha1.ClusterClaimBound
+		status.ClusterPod = pod.Name
+		bound = &metav1.Condition{
+			Type:    clusterpoolv1alpha1.ConditionBound,
+			Status:  metav1.ConditionTrue,
+			Reason:  clusterpoolv1alpha1.ReasonBound,
+			Message: fmt.Sprintf("Bound to cluster pod %s.", pod.Name),
+		}
+	} else {
+		status.Phase = clusterpoolv1alpha1.ClusterClaimPending
+		status.ClusterPod = ""
+	}
+	bound.ObservedGeneration = claim.Generation
+	meta.SetStatusCondition(&status.Conditions, *bound)
+
+	if equality.Semantic.DeepEqual(original.Status, claim.Status) {
+		return nil
+	}
+	if err := r.Status().Patch(ctx, claim, client.MergeFrom(original)); err != nil {
+		return fmt.Errorf("update the status: %w", err)
+	}
+
+	if previous := meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ConditionBound); previous == nil || previous.Reason != bound.Reason {
+		r.recordBinding(claim, pod, bound)
+	}
+	return nil
+}
+
+// recordBinding records an event on a claim for a change of its binding.
+func (r *ClusterClaimReconciler) recordBinding(claim *clusterpoolv1alpha1.ClusterClaim, pod *corev1.Pod, bound *metav1.Condition) {
+	eventType := corev1.EventTypeWarning
+	var related runtime.Object
+	if pod != nil {
+		eventType = corev1.EventTypeNormal
+		related = pod
+	}
+	r.Recorder.Eventf(claim, related, eventType, bound.Reason, actionBind, bound.Message)
+}
+
+// SetupWithManager registers the reconciler, which watches the claims, the
+// cluster pods bound to them, and the pools and cluster pods a waiting
+// claim waits for.
+func (r *ClusterClaimReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &clusterpoolv1alpha1.ClusterClaim{}, claimPoolField,
+		func(obj client.Object) []string {
+			return []string{obj.(*clusterpoolv1alpha1.ClusterClaim).Spec.Pool}
+		}); err != nil {
+		return fmt.Errorf("index the claims by pool: %w", err)
+	}
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&clusterpoolv1alpha1.ClusterClaim{}).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfClusterPod)).
+		Watches(&clusterpoolv1alpha1.ClusterPool{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfPool)).
+		Named("clusterclaim").
+		Complete(r)
+}
+
+// claimsOfClusterPod maps a cluster pod to the claim bound to it and the
+// claims waiting on its pool, since a pod created, freed or deleted may let
+// one of them bind.
+func (r *ClusterClaimReconciler) claimsOfClusterPod(ctx context.Context, obj client.Object) []reconcile.Request {
+	labels := obj.GetLabels()
+	poolName, ok := labels[clusterpoolv1alpha1.LabelPool]
+	if !ok {
+		return nil
+	}
+	requests := r.waitingClaims(ctx, poolName)
+	namespace, name := labels[clusterpoolv1alpha1.LabelClaimNamespace], labels[clusterpoolv1alpha1.LabelClaimName]
+	if namespace != "" && name != "" {
+		requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: namespace, Name: name}})
+	}
+	return requests
+}
+
+// claimsOfPool maps a pool to the claims waiting on it.
+func (r *ClusterClaimReconciler) claimsOfPool(ctx context.Context, obj client.Object) []reconcile.Request {
+	return r.waitingClaims(ctx, obj.GetName())
+}
+
+// waitingClaims returns the claims on a pool that are not bound yet.
+func (r *ClusterClaimReconciler) waitingClaims(ctx context.Context, poolName string) []reconcile.Request {
+	list := &clusterpoolv1alpha1.ClusterClaimList{}
+	if err := r.List(ctx, list, client.MatchingFields{claimPoolField: poolName}); err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "list the claims waiting on a pool", "pool", poolName)
+		return nil
+	}
+	var requests []reconcile.Request
+	for _, claim := range list.Items {
+		if claim.Status.Phase == "" || claim.Status.Phase == clusterpoolv1alpha1.ClusterClaimPending {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&claim)})
+		}
+	}
+	return requests
+}

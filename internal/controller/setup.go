@@ -40,13 +40,26 @@ func CacheOptions(options Options) cache.Options {
 
 // SetupWithManager registers every controller of the operator.
 func SetupWithManager(mgr ctrl.Manager, options Options) error {
+	recorder := mgr.GetEventRecorder(eventReportingController)
+	pods := &clusterPods{
+		client:    mgr.GetClient(),
+		apiReader: mgr.GetAPIReader(),
+		namespace: options.ClusterPodNamespace,
+		recorder:  recorder,
+	}
 	if err := (&ClusterPoolReconciler{
-		Client:              mgr.GetClient(),
-		APIReader:           mgr.GetAPIReader(),
-		Recorder:            mgr.GetEventRecorder(eventReportingController),
-		ClusterPodNamespace: options.ClusterPodNamespace,
+		Client:   mgr.GetClient(),
+		Recorder: recorder,
+		pods:     pods,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the cluster pool controller: %w", err)
+	}
+	if err := (&ClusterClaimReconciler{
+		Client:   mgr.GetClient(),
+		Recorder: recorder,
+		pods:     pods,
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the cluster claim controller: %w", err)
 	}
 	return nil
 }

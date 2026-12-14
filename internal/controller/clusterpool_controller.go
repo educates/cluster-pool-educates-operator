@@ -6,7 +6,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
@@ -22,16 +21,11 @@ import (
 type ClusterPoolReconciler struct {
 	client.Client
 
-	// APIReader reads the pool's cluster pods from the API server rather
-	// than the cache, so a pod just created is always counted and the pool
-	// never passes its maximum.
-	APIReader client.Reader
-
 	// Recorder records events on the pools.
 	Recorder events.EventRecorder
 
-	// ClusterPodNamespace is the namespace the cluster pods run in.
-	ClusterPodNamespace string
+	// pods reads and creates the pool's cluster pods.
+	pods *clusterPods
 }
 
 // +kubebuilder:rbac:groups=clusterpool.operators.educates.dev,resources=clusterpools,verbs=get;list;watch
@@ -59,32 +53,29 @@ func (r *ClusterPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, nil
 	}
 
-	pods, err := r.clusterPods(ctx, pool)
+	pods, err := r.pods.ofPool(ctx, pool)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
 	for i := range pods {
-		if err := r.ensureClusterPodObjects(ctx, &pods[i]); err != nil {
+		if err := r.pods.ensureObjects(ctx, &pods[i]); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
-	// Enough new pods to keep the warm count unclaimed, as long as claimed
-	// and unclaimed together stay within the maximum.
+	// Enough new pods to keep the warm count unclaimed. Creating one stops
+	// at the pool's maximum, claimed and unclaimed together.
 	unclaimed := int32(len(pods)) - countClaimed(pods)
-	missing := min(pool.Spec.Warm-unclaimed, pool.Spec.Maximum-int32(len(pods)))
-	for range missing {
-		pod, err := r.createClusterPod(ctx, pool)
+	for range pool.Spec.Warm - unclaimed {
+		pod, err := r.pods.create(ctx, pool, nil)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
-		log.Info("created a cluster pod", "pod", pod.Name)
-		r.Recorder.Eventf(pool, pod, corev1.EventTypeNormal, reasonClusterPodCreated, actionCreate,
-			"Created cluster pod %s", pod.Name)
-		if err := r.ensureClusterPodObjects(ctx, pod); err != nil {
-			return ctrl.Result{}, err
+		if pod == nil {
+			break
 		}
+		log.Info("created a cluster pod", "pod", pod.Name)
 		pods = append(pods, *pod)
 	}
 
@@ -149,26 +140,6 @@ func readyCondition(pool *clusterpoolv1alpha1.ClusterPool) metav1.Condition {
 	return condition
 }
 
-// clusterPods lists the pool's cluster pods that are not being deleted.
-func (r *ClusterPoolReconciler) clusterPods(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool) ([]corev1.Pod, error) {
-	list := &corev1.PodList{}
-	if err := r.APIReader.List(ctx, list,
-		client.InNamespace(r.ClusterPodNamespace),
-		client.MatchingLabels{clusterpoolv1alpha1.LabelPool: pool.Name},
-	); err != nil {
-		return nil, fmt.Errorf("list the cluster pods: %w", err)
-	}
-	var pods []corev1.Pod
-	for _, pod := range list.Items {
-		owner := metav1.GetControllerOf(&pod)
-		if owner == nil || owner.UID != pool.UID || !pod.DeletionTimestamp.IsZero() {
-			continue
-		}
-		pods = append(pods, pod)
-	}
-	return pods, nil
-}
-
 // countClaimed counts the cluster pods bound to a claim.
 func countClaimed(pods []corev1.Pod) int32 {
 	var claimed int32
@@ -195,49 +166,6 @@ func isReady(pod *corev1.Pod) bool {
 		}
 	}
 	return false
-}
-
-// createClusterPod creates a cluster pod of a pool, naming it anew if the
-// generated name is taken.
-func (r *ClusterPoolReconciler) createClusterPod(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool) (*corev1.Pod, error) {
-	for {
-		pod := clusterPod(pool, clusterPodName(pool), r.ClusterPodNamespace)
-		err := r.Create(ctx, pod)
-		if apierrors.IsAlreadyExists(err) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("create a cluster pod: %w", err)
-		}
-		return pod, nil
-	}
-}
-
-// ensureClusterPodObjects creates what a cluster pod is missing of its own
-// objects: its Secrets, its Service and its NetworkPolicy.
-func (r *ClusterPoolReconciler) ensureClusterPodObjects(ctx context.Context, pod *corev1.Pod) error {
-	if err := r.ensureClusterPodSecrets(ctx, pod); err != nil {
-		return err
-	}
-	for _, obj := range []client.Object{clusterPodService(pod), clusterPodNetworkPolicy(pod)} {
-		if err := r.createIfMissing(ctx, obj); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// createIfMissing creates an object unless it exists.
-func (r *ClusterPoolReconciler) createIfMissing(ctx context.Context, obj client.Object) error {
-	existing := obj.DeepCopyObject().(client.Object)
-	err := r.Get(ctx, client.ObjectKeyFromObject(obj), existing)
-	if !apierrors.IsNotFound(err) {
-		return err
-	}
-	if err := r.Create(ctx, obj); err != nil && !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("create %T %s: %w", obj, obj.GetName(), err)
-	}
-	return nil
 }
 
 // SetupWithManager registers the reconciler, which watches the pools and

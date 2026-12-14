@@ -7,6 +7,7 @@ rules:
 - apiGroups:
   - clusterpool.operators.educates.dev
   resources:
+  - clusterclaims
   - clusterpools
   verbs:
   - get
@@ -15,16 +16,17 @@ rules:
 - apiGroups:
   - clusterpool.operators.educates.dev
   resources:
-  - clusterpools/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - clusterpool.operators.educates.dev
-  resources:
+  - clusterclaims/status
   - clusterpools/status
   verbs:
   - get
   - patch
+  - update
+- apiGroups:
+  - clusterpool.operators.educates.dev
+  resources:
+  - clusterpools/finalizers
+  verbs:
   - update
 - apiGroups:
   - events.k8s.io

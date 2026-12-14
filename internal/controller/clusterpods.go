@@ -1,0 +1,155 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"sync"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
+)
+
+// clusterPods reads, creates and binds the cluster pods of every pool, for
+// the pool and claim reconcilers alike. It reads them from the API server
+// rather than the cache, so a pod just created or just bound is always seen
+// as it is: the pool never passes its maximum, and a claim never binds
+// twice.
+type clusterPods struct {
+	client    client.Client
+	apiReader client.Reader
+	namespace string
+
+	// recorder records events on the pools.
+	recorder events.EventRecorder
+
+	// creating makes counting a pool's cluster pods and creating one a
+	// single step, so that the reconcilers, which create pods side by
+	// side, never together pass a pool's maximum. One operator replica is
+	// active at a time, so a lock in its process is enough.
+	creating sync.Mutex
+}
+
+// create creates a cluster pod of a pool, with the given labels beside its
+// own, and the objects it needs. It creates nothing and returns nil when the
+// pool's cluster pods already number its maximum.
+func (c *clusterPods) create(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool, labels map[string]string) (*corev1.Pod, error) {
+	c.creating.Lock()
+	defer c.creating.Unlock()
+
+	pods, err := c.ofPool(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	if int32(len(pods)) >= pool.Spec.Maximum {
+		return nil, nil
+	}
+
+	var pod *corev1.Pod
+	for {
+		pod = clusterPod(pool, clusterPodName(pool), c.namespace)
+		maps.Copy(pod.Labels, labels)
+		err := c.client.Create(ctx, pod)
+		if apierrors.IsAlreadyExists(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("create a cluster pod: %w", err)
+		}
+		break
+	}
+	c.recorder.Eventf(pool, pod, corev1.EventTypeNormal, reasonClusterPodCreated, actionCreate,
+		"Created cluster pod %s", pod.Name)
+	return pod, c.ensureObjects(ctx, pod)
+}
+
+// ensureObjects creates what a cluster pod is missing of its own objects:
+// its Secrets, its Service and its NetworkPolicy.
+func (c *clusterPods) ensureObjects(ctx context.Context, pod *corev1.Pod) error {
+	if err := c.ensureSecrets(ctx, pod); err != nil {
+		return err
+	}
+	for _, obj := range []client.Object{clusterPodService(pod), clusterPodNetworkPolicy(pod)} {
+		if err := c.createIfMissing(ctx, obj); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// createIfMissing creates an object unless it exists.
+func (c *clusterPods) createIfMissing(ctx context.Context, obj client.Object) error {
+	existing := obj.DeepCopyObject().(client.Object)
+	err := c.client.Get(ctx, client.ObjectKeyFromObject(obj), existing)
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	if err := c.client.Create(ctx, obj); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create %T %s: %w", obj, obj.GetName(), err)
+	}
+	return nil
+}
+
+// ofPool lists a pool's cluster pods that are not being deleted.
+func (c *clusterPods) ofPool(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool) ([]corev1.Pod, error) {
+	list := &corev1.PodList{}
+	if err := c.apiReader.List(ctx, list,
+		client.InNamespace(c.namespace),
+		client.MatchingLabels{clusterpoolv1alpha1.LabelPool: pool.Name},
+	); err != nil {
+		return nil, fmt.Errorf("list the cluster pods: %w", err)
+	}
+	var pods []corev1.Pod
+	for _, pod := range list.Items {
+		owner := metav1.GetControllerOf(&pod)
+		if owner == nil || owner.UID != pool.UID || !pod.DeletionTimestamp.IsZero() {
+			continue
+		}
+		pods = append(pods, pod)
+	}
+	return pods, nil
+}
+
+// boundTo returns the cluster pod bound to a claim, or nil when none is.
+// The pod's labels are the binding's source of truth.
+func (c *clusterPods) boundTo(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) (*corev1.Pod, error) {
+	list := &corev1.PodList{}
+	if err := c.apiReader.List(ctx, list,
+		client.InNamespace(c.namespace),
+		client.MatchingLabels{clusterpoolv1alpha1.LabelClaimUID: string(claim.UID)},
+	); err != nil {
+		return nil, fmt.Errorf("list the cluster pod bound to the claim: %w", err)
+	}
+	for i := range list.Items {
+		if list.Items[i].DeletionTimestamp.IsZero() {
+			return &list.Items[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// bind binds an unclaimed cluster pod to a claim by writing the claim's
+// namespace, name and UID into the pod's labels. The write carries the
+// resource version the pod was read at, so it fails with a conflict when
+// the pod changed since, and two claims never bind one pod.
+func (c *clusterPods) bind(ctx context.Context, pod *corev1.Pod, claim *clusterpoolv1alpha1.ClusterClaim) error {
+	patch := client.MergeFromWithOptions(pod.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	for key, value := range bindingLabels(claim) {
+		pod.Labels[key] = value
+	}
+	return c.client.Patch(ctx, pod, patch)
+}
+
+// bindingLabels returns the labels that bind a cluster pod to a claim.
+func bindingLabels(claim *clusterpoolv1alpha1.ClusterClaim) map[string]string {
+	return map[string]string{
+		clusterpoolv1alpha1.LabelClaimNamespace: claim.Namespace,
+		clusterpoolv1alpha1.LabelClaimName:      claim.Name,
+		clusterpoolv1alpha1.LabelClaimUID:       string(claim.UID),
+	}
+}

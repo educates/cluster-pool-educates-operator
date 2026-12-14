@@ -77,11 +77,18 @@ func ensureNamespaceExists(name string) {
 	}
 }
 
-// cleanup deletes every pool and, since envtest runs no garbage collector,
-// everything their cluster pods own. Namespaces stay: envtest never
-// finishes deleting one.
+// cleanup deletes every pool and claim and, since envtest runs no garbage
+// collector, everything their cluster pods and claims own. Namespaces
+// stay: envtest never finishes deleting one.
 func cleanup() {
 	GinkgoHelper()
+
+	claims := &clusterpoolv1alpha1.ClusterClaimList{}
+	Expect(k8sClient.List(ctx, claims)).To(Succeed())
+	for i := range claims.Items {
+		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &claims.Items[i]))).To(Succeed())
+	}
+	Expect(k8sClient.DeleteAllOf(ctx, &corev1.Secret{}, client.InNamespace(workshopNamespace))).To(Succeed())
 
 	Expect(k8sClient.DeleteAllOf(ctx, &clusterpoolv1alpha1.ClusterPool{})).To(Succeed())
 	inNamespace := client.InNamespace(clusterPodNamespace)
