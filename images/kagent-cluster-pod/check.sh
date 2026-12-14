@@ -16,6 +16,13 @@
 #     StatefulSet of theirs is ready, kagent-controller and atelet among them
 #   - the kind cluster's kubelet pulled no image
 #   - the pod reached nothing outside it, while another pod could
+#   - kagent's and Substrate's releases are of the charts' pinned versions,
+#     installed by Helm v4.3.3 and the kagent CLI v1.0.2
+#   - the pod's Docker holds the images the labs run or build from in it,
+#     and the kind node every image the labs' cluster runs, kmcp's included
+#   - the kind cluster is created as the labs' kind-config.yaml asks
+#   - Substrate's node agent pulls A03's skills from kind-registry:5000
+#   - kagent took the model, its gateway and its key from the pool
 #
 # It takes hack/cluster-pod/'s variables, CONTEXT, NAMESPACE, IMAGE, the
 # sizing and TIMEOUT among them, with the kagent pool's defaults below, and
@@ -51,6 +58,40 @@ OUTSIDE_URL=https://ghcr.io/v2/
 MODEL_KEY=cluster-pool-kagent-check-key
 MODEL_NAME=workshop-model
 MODEL_URL=http://llm-gateway.cluster-pool-kagent-check.test/v1
+
+# What the kagent labs need of their cluster, from what they set and pull
+# today. Docker's images: the kind node, kmcp's Python template, which B01
+# and B02 build with, and A03's registry. The kind node's: kagent's,
+# Substrate's and kmcp's, by digest where a chart pins one, as the kubelet
+# looks them up.
+LAB_DOCKER_IMAGES=(
+    docker.io/kindest/node:v1.35.0
+    docker.io/library/python:3.12-slim
+    ghcr.io/astral-sh/uv:latest
+    docker.io/library/registry:2
+)
+LAB_NODE_IMAGES=(
+    ghcr.io/kagent-dev/kagent/controller:1.0.2
+    ghcr.io/kagent-dev/kagent/ui:1.0.2
+    ghcr.io/kagent-dev/kagent/tools:0.3.0
+    docker.io/library/postgres@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+    ghcr.io/kagent-dev/substrate/ateapi:v1.0.0
+    ghcr.io/kagent-dev/substrate/atecontroller:v1.0.0
+    ghcr.io/kagent-dev/substrate/ate-idp-server:v1.0.0
+    ghcr.io/kagent-dev/substrate/kubernetes-secrets:v1.0.0
+    ghcr.io/kagent-dev/substrate/objectstore-plugin:v1.0.0
+    ghcr.io/kagent-dev/substrate/atelet:v1.0.0
+    ghcr.io/kagent-dev/substrate/podcertcontroller:v1.0.0
+    ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
+    cr.agentgateway.dev/agentgateway@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b
+    docker.io/rustfs/rustfs@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b
+    docker.io/amazon/aws-cli@sha256:c8156a0e74e13929a42d7e60f0d4e14e7d28d980cd21822505d4bff80e5460c1
+    ghcr.io/kagent-dev/kmcp/controller:0.4.0
+    ghcr.io/agentgateway/agentgateway:0.9.0-musl
+)
+# The Helm releases kagent install makes, each with its chart at the version
+# the kagent CLI v1.0.2 names, sorted as the check lists them.
+EXPECTED_RELEASES="kagent-crds=kagent-crds-1.0.2 kagent=kagent-1.0.2 substrate-atelet=substrate-atelet-1.0.0 substrate-crds=substrate-crds-1.0.0 substrate-podcert=substrate-podcert-1.0.0 substrate=substrate-1.0.0"
 
 failures=0
 work=
@@ -176,12 +217,83 @@ else
     fail "the kind cluster's kubelet pulled no image: $(paste -sd '|' - <<< "$pulled")"
 fi
 
-outside_from_pod=$(in_pod curl -sS -m 5 -o /dev/null -w '%{http_code}' "$OUTSIDE_URL" 2>&1) || :
-outside_from_client=$(in_client curl -sS -m 10 -o /dev/null -w '%{http_code}' "$OUTSIDE_URL" 2>&1) || :
+outside_from_pod=$(in_pod sh -c "curl -sS -m 5 -o /dev/null -w '%{http_code}' $OUTSIDE_URL 2>&1 || :" | paste -sd ' ' -)
+outside_from_client=$(in_client sh -c "curl -sS -m 10 -o /dev/null -w '%{http_code}' $OUTSIDE_URL 2>&1 || :" | paste -sd ' ' -)
 if ! [[ "$outside_from_pod" =~ ^[1-5][0-9][0-9]$ ]] && [[ "$outside_from_client" =~ ^[1-5][0-9][0-9]$ ]]; then
     pass "the pod reached nothing outside it: $OUTSIDE_URL from the pod: $outside_from_pod; from another pod: HTTP $outside_from_client"
 else
     fail "the pod reached nothing outside it: $OUTSIDE_URL from the pod: $outside_from_pod; from another pod: $outside_from_client"
+fi
+
+releases=$(in_pod helm list --all-namespaces --output json | jq -r 'map("\(.name)=\(.chart)") | sort | join(" ")' 2>&1) || :
+tools=$(in_pod sh -c 'echo "helm $(helm version --template "{{.Version}}"), kagent $(kagent version | jq -r .kagent_version)"' 2>&1) || :
+if [ "$releases" = "$EXPECTED_RELEASES" ] && [ "$tools" = "helm v4.3.3, kagent 1.0.2" ]; then
+    pass "kagent's and Substrate's releases are of the pinned charts: $releases; installed with $tools"
+else
+    fail "kagent's and Substrate's releases are of the pinned charts: $releases; installed with $tools"
+fi
+
+missing=
+for image in "${LAB_DOCKER_IMAGES[@]}"; do
+    in_client docker image inspect "$image" > /dev/null 2>&1 || missing+=" $image"
+done
+if [ -z "$missing" ]; then
+    pass "the pod's Docker holds the labs' images: ${LAB_DOCKER_IMAGES[*]}"
+else
+    fail "the pod's Docker holds the labs' images, missing:$missing"
+fi
+
+missing=$(in_pod sh -c '
+    node=$1; shift
+    for image in "$@"; do
+        docker exec "$node" crictl inspecti "$image" > /dev/null 2>&1 || printf " %s" "$image"
+    done
+' sh "$CLUSTER_NAME-control-plane" "${LAB_NODE_IMAGES[@]}" 2>&1) || :
+if [ -z "$missing" ]; then
+    pass "the kind node finds the ${#LAB_NODE_IMAGES[@]} images the labs' cluster runs"
+else
+    fail "the kind node finds the ${#LAB_NODE_IMAGES[@]} images the labs' cluster runs, missing:$missing"
+fi
+
+# The labs' kind-config.yaml: containerd reads registry hosts from
+# /etc/containerd/certs.d, the API server runs three feature gates and serves
+# certificates.k8s.io/v1beta1 but no alpha API, and the node is Kubernetes
+# 1.35, from kindest/node:v1.35.0.
+cluster=$(
+    in_pod docker exec "$CLUSTER_NAME-control-plane" \
+        grep -c 'config_path = "/etc/containerd/certs.d"' /etc/containerd/config.toml 2> /dev/null \
+        | sed 's/^/config_path lines: /' || :
+    in_client kubectl get pods --namespace kube-system --selector component=kube-apiserver --output json \
+        | jq -r '.items[0].spec.containers[0].command[] | select(startswith("--feature-gates=") or startswith("--runtime-config="))' || :
+    in_client kubectl get nodes --output jsonpath='{.items[0].status.nodeInfo.kubeletVersion}{"\n"}' || :
+)
+gates=$(sed -n 's/^--feature-gates=//p' <<< "$cluster" | tr ',' '\n' | sort | paste -sd ',' -)
+runtime=$(sed -n 's/^--runtime-config=//p' <<< "$cluster" | tr ',' '\n' | sort | paste -sd ',' -)
+if grep -qx 'config_path lines: 1' <<< "$cluster" \
+        && [ "$gates" = "ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true" ] \
+        && [ "$runtime" = "api/alpha=false,certificates.k8s.io/v1beta1=true" ] \
+        && grep -qx 'v1.35.0' <<< "$cluster"; then
+    pass "the kind cluster is created as the labs' kind-config.yaml asks: $(paste -sd '|' - <<< "$cluster")"
+else
+    fail "the kind cluster is created as the labs' kind-config.yaml asks: $(paste -sd '|' - <<< "$cluster")"
+fi
+
+atelet_args=$(in_client kubectl get daemonset atelet --namespace ate-system --output json \
+    | jq -r '[.spec.template.spec.containers[].args[]?] | map(select(startswith("--localhost-registry-replacement"))) | join(" ")' 2>&1) || :
+if [ "$atelet_args" = "--localhost-registry-replacement=kind-registry:5000" ]; then
+    pass "Substrate's node agent pulls A03's skills from kind-registry:5000: $atelet_args"
+else
+    fail "Substrate's node agent pulls A03's skills from kind-registry:5000: ${atelet_args:-no such argument}"
+fi
+
+model=$(in_client kubectl get modelconfig default-model-config --namespace kagent --output json \
+    | jq -r '"\(.spec.model) \(.spec.openAI.baseUrl)"' 2>&1) || :
+key=$(in_client kubectl get secret kagent-openai --namespace kagent --output json \
+    | jq -r '.data.OPENAI_API_KEY | @base64d' 2>&1) || :
+if [ "$model" = "$MODEL_NAME $MODEL_URL" ] && [ "$key" = "$MODEL_KEY" ]; then
+    pass "kagent took the model, its gateway and its key from the pool: $model, the key in kagent-openai"
+else
+    fail "kagent took the model, its gateway and its key from the pool: $model; the key in kagent-openai matches: $([ "$key" = "$MODEL_KEY" ] && echo yes || echo no)"
 fi
 
 if [ "$failures" -gt 0 ]; then

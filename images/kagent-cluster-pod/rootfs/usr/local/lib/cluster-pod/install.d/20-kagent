@@ -11,12 +11,18 @@
 #                         Secret, never in the image
 #   KAGENT_VALUES         values for kagent's chart, as YAML, such as the
 #                         model and the gateway URL a Site's labs use
-#   KAGENT_ATELET_VALUES  values for Substrate's node agent, as YAML
+#   KAGENT_ATELET_VALUES  values for Substrate's node agent, as YAML; by
+#                         default, A03's: a skill image on localhost:5001,
+#                         which a session pushes to the kind-registry
+#                         container, is pulled from kind-registry:5000
 
 set -euo pipefail
 
 CHARTS_DIR=/opt/cluster-pod/charts
 CONFIG_DIR=/var/lib/cluster-pod/kagent
+DEFAULT_ATELET_VALUES='atelet:
+  extraArgs:
+  - --localhost-registry-replacement=kind-registry:5000'
 
 log() {
     printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*"
@@ -26,7 +32,7 @@ log() {
 # Helm takes as a local chart when the repository is a directory.
 mkdir -p "$CONFIG_DIR"
 printf '%s\n' "${KAGENT_VALUES:-}" > "$CONFIG_DIR/values.yaml"
-printf '%s\n' "${KAGENT_ATELET_VALUES:-}" > "$CONFIG_DIR/atelet-values.yaml"
+printf '%s\n' "${KAGENT_ATELET_VALUES:-$DEFAULT_ATELET_VALUES}" > "$CONFIG_DIR/atelet-values.yaml"
 cat > "$CONFIG_DIR/config.yaml" <<EOF
 install:
   kagent:

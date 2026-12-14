@@ -50,5 +50,9 @@ RUN mkdir -p /opt/cluster-pod/charts \
 COPY preload/${TARGETOS}-${TARGETARCH}/node-images.tar /opt/cluster-pod/preload/node/kagent-cluster-pod.tar
 COPY preload/node-images.txt /opt/cluster-pod/preload/node/kagent-cluster-pod.txt
 
+# Images the labs run or build from in the pod's Docker, which the base
+# image's entrypoint loads with its own before it creates the cluster.
+COPY preload/${TARGETOS}-${TARGETARCH}/docker-images.tar /opt/cluster-pod/preload/docker/kagent-cluster-pod.tar
+
 # The kind configuration and the install hooks.
 COPY rootfs/ /
