@@ -64,6 +64,13 @@ func (r *ClusterPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 
+	// Failed pods go, and starting ones are looked at again once they
+	// pass the startup timeout.
+	pods, untilTimeout, err := r.deleteFailed(ctx, pool, pods)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
 	// Enough new pods to keep the warm count unclaimed. Creating one stops
 	// at the pool's maximum, claimed and unclaimed together.
 	unclaimed := int32(len(pods)) - countClaimed(pods)
@@ -79,7 +86,10 @@ func (r *ClusterPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		pods = append(pods, *pod)
 	}
 
-	return ctrl.Result{}, r.updateStatus(ctx, pool, pods)
+	if err := r.updateStatus(ctx, pool, pods); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: untilTimeout}, nil
 }
 
 // updateStatus writes a pool's counts of its cluster pods, and its Ready

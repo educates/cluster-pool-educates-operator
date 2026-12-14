@@ -1,0 +1,154 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
+)
+
+// reasonClusterPodFailed is the reason of the event on a pool when one of
+// its cluster pods fails, and is deleted for it.
+const reasonClusterPodFailed = "ClusterPodFailed"
+
+// deleteFailed deletes a pool's cluster pods that failed, claimed ones
+// included, with an event on the pool for each. It returns the pods left,
+// and how long until the next of them passes the pool's startup timeout,
+// or zero when none is starting.
+func (r *ClusterPoolReconciler) deleteFailed(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
+	pods []corev1.Pod) ([]corev1.Pod, time.Duration, error) {
+	log := logf.FromContext(ctx)
+	now := time.Now()
+	timeout := startupTimeout(pool)
+
+	var left []corev1.Pod
+	var next time.Duration
+	for i := range pods {
+		pod := &pods[i]
+		failure := clusterPodFailure(pod, timeout, now)
+		if failure == "" {
+			if err := r.pods.recordFirstReady(ctx, pod, now); err != nil {
+				return nil, 0, err
+			}
+			left = append(left, *pod)
+			if !wasReady(pod) {
+				next = sooner(next, pod.CreationTimestamp.Add(timeout).Sub(now))
+			}
+			continue
+		}
+		deleted, err := r.pods.deleteUnchanged(ctx, pod)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !deleted {
+			left = append(left, *pod)
+			continue
+		}
+		log.Info("deleted a failed cluster pod", "pod", pod.Name, "failure", failure)
+		r.Recorder.Eventf(pool, pod, corev1.EventTypeWarning, reasonClusterPodFailed, actionDelete, "%s", failure)
+	}
+	return left, next, nil
+}
+
+// clusterPodFailure says how a cluster pod failed, or returns "" when it
+// has not: it exited, or it is not ready within its pool's startup
+// timeout. A pod that was ready once has passed its start, so it does not
+// time out when its readiness probe later fails for a while.
+func clusterPodFailure(pod *corev1.Pod, timeout time.Duration, now time.Time) string {
+	switch {
+	case hasEnded(pod):
+		return endMessage(pod)
+	case !wasReady(pod) && !now.Before(pod.CreationTimestamp.Add(timeout)):
+		return fmt.Sprintf("Cluster pod %s was not ready within the startup timeout of %s.", pod.Name, timeout)
+	}
+	return ""
+}
+
+// hasEnded reports whether a cluster pod has ended. Its restartPolicy is
+// Never, so the pod ends when its container does, whatever the exit code,
+// or when the kubelet evicts it.
+func hasEnded(pod *corev1.Pod) bool {
+	return pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded
+}
+
+// endMessage says why a cluster pod ended: the kubelet's reason, as when
+// it evicts a pod past its Docker storage, or else its container's exit
+// code and the termination message the image wrote.
+func endMessage(pod *corev1.Pod) string {
+	if pod.Status.Reason != "" {
+		return fmt.Sprintf("Cluster pod %s ended: %s: %s", pod.Name, pod.Status.Reason, pod.Status.Message)
+	}
+	for _, status := range pod.Status.ContainerStatuses {
+		terminated := status.State.Terminated
+		if status.Name != clusterPodContainer || terminated == nil {
+			continue
+		}
+		if message := strings.TrimSpace(terminated.Message); message != "" {
+			return fmt.Sprintf("Cluster pod %s exited with code %d: %s", pod.Name, terminated.ExitCode, message)
+		}
+		return fmt.Sprintf("Cluster pod %s exited with code %d.", pod.Name, terminated.ExitCode)
+	}
+	return fmt.Sprintf("Cluster pod %s ended.", pod.Name)
+}
+
+// wasReady reports whether a cluster pod is ready, or the operator saw it
+// ready before.
+func wasReady(pod *corev1.Pod) bool {
+	_, recorded := pod.Annotations[clusterpoolv1alpha1.AnnotationFirstReady]
+	return recorded || isReady(pod)
+}
+
+// recordFirstReady records on a ready cluster pod that it was ready, the
+// first time the operator sees it so.
+func (c *clusterPods) recordFirstReady(ctx context.Context, pod *corev1.Pod, now time.Time) error {
+	if _, recorded := pod.Annotations[clusterpoolv1alpha1.AnnotationFirstReady]; recorded || !isReady(pod) {
+		return nil
+	}
+	patch := client.MergeFrom(pod.DeepCopy())
+	if pod.Annotations == nil {
+		pod.Annotations = map[string]string{}
+	}
+	pod.Annotations[clusterpoolv1alpha1.AnnotationFirstReady] = now.UTC().Format(time.RFC3339)
+	if err := c.client.Patch(ctx, pod, patch); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("record that the cluster pod %s was ready: %w", pod.Name, err)
+	}
+	return nil
+}
+
+// startupTimeout returns how long a pool's cluster pods have to become
+// ready.
+func startupTimeout(pool *clusterpoolv1alpha1.ClusterPool) time.Duration {
+	if pool.Spec.StartupTimeout == nil {
+		return clusterpoolv1alpha1.DefaultStartupTimeout
+	}
+	return pool.Spec.StartupTimeout.Duration
+}
+
+// sooner returns the shorter of two waits, where a wait of zero is none.
+func sooner(wait, other time.Duration) time.Duration {
+	if wait == 0 || other < wait {
+		return other
+	}
+	return wait
+}
+
+// deleteUnchanged deletes a cluster pod unless it changed since it was
+// read, as when a claim bound it meanwhile, and reports whether it did. A
+// pod already gone counts as deleted.
+func (c *clusterPods) deleteUnchanged(ctx context.Context, pod *corev1.Pod) (bool, error) {
+	err := c.client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion})
+	switch {
+	case apierrors.IsConflict(err):
+		return false, nil
+	case err != nil && !apierrors.IsNotFound(err):
+		return false, fmt.Errorf("delete the cluster pod %s: %w", pod.Name, err)
+	}
+	return true, nil
+}
