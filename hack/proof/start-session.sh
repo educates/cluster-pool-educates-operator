@@ -12,8 +12,12 @@
 #
 #   start-session.sh <portal> <workshop>
 #
-# Run bind-session.sh --next first, so that a cluster pod is bound to the
-# session as soon as it appears.
+# A session whose Workshop declares a cluster claim gets its cluster pod
+# from the operator: the timeline then follows the claim too, when it is
+# made, when it waits with PoolFull, when it is bound and when it is ready,
+# and records its events, and its cluster pod and UID, which end-session.sh
+# reads. For a session with no claim, run bind-session.sh --next first, so
+# that a cluster pod is bound to the session as soon as it appears.
 
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -44,10 +48,36 @@ if [ -z "$host" ]; then
     host=$session.$(sed -E 's#^https?://[^.]*\.##' <<< "$portal_url")
 fi
 
+# The session's cluster claim, when its Workshop declares one: each change
+# of its phase, its Bound condition's reason or its cluster pod is logged
+# and timed.
+t_claim= t_pool_full= t_bound= t_ready= claim_last=
+follow_claim() {
+    local state phase reason pod uid
+    state=$(claim_state "$environment" "$session") || state=
+    [ -n "$state" ] || return 0
+    [ "$state" != "$claim_last" ] || return 0
+    claim_last=$state
+    read -r phase reason pod uid <<< "$state"
+    [ -n "$t_claim" ] || { t_claim=$(now); echo "$uid" > "$out/claim-uid"; }
+    log "Its ClusterClaim is $phase, Bound $reason, cluster pod $pod."
+    if [ "$reason" = PoolFull ] && [ -z "$t_pool_full" ]; then
+        t_pool_full=$(now)
+    fi
+    if [ "$pod" != - ] && [ -z "$t_bound" ]; then
+        t_bound=$(now)
+        echo "$pod" > "$out/cluster-pod"
+    fi
+    if [ "$phase" = Ready ] && [ -z "$t_ready" ]; then
+        t_ready=$(now)
+    fi
+}
+
 # The session's address answers once its gateway runs; until then the
 # ingress answers 502, 503 or nothing.
 t_secret= t_gateway=
 while [ -z "$t_gateway" ]; do
+    follow_claim
     if [ -z "$t_secret" ] && kc get secret "$session-cluster" --namespace "$environment" > /dev/null 2>&1; then
         t_secret=$(now)
         log "Its Secret $session-cluster is there."
@@ -113,6 +143,11 @@ rm -f "$jar"
 kc get pods --namespace "$environment" --selector "training.educates.dev/session.name=$session" \
     --output json > "$out/workshop-pod.json"
 kc get workshopsession "$session" --output json > "$out/workshopsession.json"
+follow_claim
+if [ -n "$t_claim" ]; then
+    kc get clusterclaim "$session" --namespace "$environment" --output json > "$out/clusterclaim.json"
+    kc events --namespace "$environment" --for "clusterclaim/$session" > "$out/clusterclaim-events.txt" 2>&1 || :
+fi
 
 since() {
     awk -v a="$t_request" -v b="$1" 'BEGIN { if (b == "") print "-"; else printf "%6.1f s\n", b - a }'
@@ -122,6 +157,12 @@ since() {
     echo "From the request, by the clock of this machine:"
     echo "  portal answered the request          $(since "$t_response")"
     [ -f "$out/session-seen" ] && echo "  binder saw the WorkshopSession        $(since "$(cat "$out/session-seen")")"
+    if [ -n "$t_claim" ]; then
+        echo "  ClusterClaim there                    $(since "$t_claim")"
+        echo "  claim waits with PoolFull             $(since "$t_pool_full")"
+        echo "  claim bound to its cluster pod        $(since "$t_bound")"
+        echo "  claim Ready                           $(since "$t_ready")"
+    fi
     echo "  Secret <session>-cluster there        $(since "$t_secret")"
     echo "  session address answers               $(since "$t_gateway")"
     echo "  dashboard loads, after activation     $(since "$t_dashboard")"

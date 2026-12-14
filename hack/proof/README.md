@@ -1,9 +1,12 @@
 # The by-hand proof
 
 Scripts that do by hand, on the Educates local cluster, what the operator
-will do: make a kagent cluster pod, bind a session to it, and measure both.
+does: make a kagent cluster pod, bind a session to it, and measure both.
 They run B02 of the kagent labs from a copy of the Solo.io Site folder whose
-Workshops claim a cluster pod rather than run Docker of their own.
+Workshops claim a cluster pod rather than run Docker of their own. The
+session scripts, `start-session.sh`, `keep-session.sh`,
+`run-instructions.sh` and `end-session.sh`, also drive the sessions whose
+claims the operator binds.
 
 They need bash 5 (Homebrew's on macOS), `kubectl` with the context of an
 Educates local cluster, `kind-educates` unless `CONTEXT` names another,
@@ -23,10 +26,10 @@ builds. Certificates and keys go into `.certs/`, measurements into
 | `cluster-pod.sh delete <pod>` | Deletes the pod, and with it what it owns |
 | `bind-session.sh <pod> <session>` | Writes the session's Secret, `<session>-cluster`, into its workshop namespace, owned by its WorkshopSession, and admits its workshop pod alone in the pod's NetworkPolicy |
 | `bind-session.sh <pod> --next <environment>` | Waits for the environment's next session and binds it at once |
-| `start-session.sh <portal> <workshop>` | Requests a session from the portal's REST API as a Site does, and times it to a usable terminal, then to the lab's setup marker and, where the lab has one, the `kagent` ingress; starts `keep-session.sh` once the session is activated, and stops when the lab's setup ends without its marker |
+| `start-session.sh <portal> <workshop>` | Requests a session from the portal's REST API as a Site does, and times it to a usable terminal, then to the lab's setup marker and, where the lab has one, the `kagent` ingress; starts `keep-session.sh` once the session is activated, and stops when the lab's setup ends without its marker. For a session whose Workshop declares a cluster claim, it also times the claim: when it waits with `PoolFull`, is bound and is `Ready`, and keeps its cluster pod, UID and events |
 | `keep-session.sh <session> <host>` | Polls the session's gateway as an open dashboard does, every 15 s, so that the portal doesn't end a session a script drives as orphaned; stops when the session is gone |
 | `run-instructions.sh <workshop dir> <session>` | Runs the workshop's instructions in the session, in order, timing each action: `terminal:execute` in one shell, or in the background for a second terminal; `terminal:interrupt`; `editor:replace-matching-text`; and, with `CHAT_AGENT=<agent>`, each `workshop:copy` on a page that opens the kagent UI, sent to that agent's chat with the kagent CLI |
-| `end-session.sh <portal> <session>` | Ends the session through the portal's REST API, as a Site does, stops its `keep-session.sh`, and waits until it is gone |
+| `end-session.sh <portal> <session>` | Ends the session through the portal's REST API, as a Site does, stops its `keep-session.sh`, and waits until it is gone; for a session whose claim `start-session.sh` followed, also until the claim and its cluster pod are gone, timing each |
 | `sample.sh <pod> [<namespace>/<session>]` | Samples the pod's CPU, memory and storage as the kubelet reports them, beside Docker's view inside, until stopped |
 
 ## Run it
@@ -61,8 +64,8 @@ CHAT_AGENT=app-deployer ./run-instructions.sh ~/Sites/solo-io-site-cluster-pool/
 
 One cluster pod serves one session. For another session, create another
 cluster pod, and delete the old one once its session is gone. Ending a
-session deletes its Secret, which its WorkshopSession owns, but not its
-cluster pod.
+session deletes its Secret, which its WorkshopSession owns, but not a
+cluster pod `bind-session.sh` bound: only a claim's release deletes one.
 
 The Site copy's portal creates an environment for each workshop it adds.
 From educates/educates-training-platform#1405 on, every environment shares

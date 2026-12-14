@@ -49,6 +49,18 @@ service_dns_name() {
     printf '%s.%s.svc.cluster.local\n' "$1" "$NAMESPACE"
 }
 
+# Where a session's cluster claim is, as one line: its phase, the reason
+# of its Bound condition and its cluster pod, each - while it has none, and
+# its UID. Prints nothing when the session has no claim, as when
+# bind-session.sh binds it by hand.
+claim_state() {
+    kc get clusterclaim "$2" --namespace "$1" --output json 2> /dev/null \
+        | jq -r '[.status.phase // "-",
+                  ((.status.conditions // []) | map(select(.type == "Bound"))[0].reason // "-"),
+                  .status.clusterPod // "-",
+                  .metadata.uid] | join(" ")'
+}
+
 # A training portal's address.
 portal_url() {
     kc get trainingportal "$1" --output jsonpath='{.status.educates.url}'
