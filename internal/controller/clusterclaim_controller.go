@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -47,6 +48,10 @@ type ClusterClaimReconciler struct {
 
 	// Recorder records events on the claims.
 	Recorder events.EventRecorder
+
+	// ReleaseTimeout bounds how long a claim being deleted waits for its
+	// cluster pod to go before it goes anyway.
+	ReleaseTimeout time.Duration
 
 	// pods reads, creates and binds the cluster pods.
 	pods *clusterPods
