@@ -179,6 +179,59 @@ var _ = Describe("Replacing a pool's cluster pods", func() {
 			}, 2*time.Second, pollInterval).Should(Equal([]string{pod.Name}))
 		})
 	})
+
+	Describe("lowering warm", func() {
+		It("deletes the excess unclaimed cluster pods, starting ones before ready ones, and no claimed one", func() {
+			pool := newPool("lowered", 3, 4)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			pods := eventuallyClusterPods(pool, 3)
+			markReady(&pods[0])
+
+			// The claim takes the ready pod, and the pool starts a fourth to
+			// keep three unclaimed.
+			claim := newClaim("lab-kagent-w01-lowered", pool.Name)
+			Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+			claimed := eventuallyBoundClusterPod(claim)
+			Expect(claimed.Name).To(Equal(pods[0].Name))
+			eventuallyClusterPods(pool, 4)
+			markReady(&pods[1])
+			Eventually(func(g Gomega) {
+				g.Expect(poolCounts(g, pool.Name)).To(Equal(counts{Warm: 1, Starting: 2, Claimed: 1}))
+			}, pollTimeout, pollInterval).Should(Succeed())
+
+			pool = getPool(pool.Name)
+			pool.Spec.Warm = 1
+			Expect(k8sClient.Update(ctx, pool)).To(Succeed())
+
+			Eventually(func() []string {
+				return podNames(clusterPodsOf(pool))
+			}, pollTimeout, pollInterval).Should(ConsistOf(claimed.Name, pods[1].Name))
+			consistentlyClusterPods(pool, 2)
+			Expect(boundClusterPods(claim)).To(ConsistOf(HaveField("Name", claimed.Name)))
+		})
+
+		It("deletes the newest starting cluster pods first", func() {
+			pool := newPool("lowered-starting", 1, 3)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			oldest := eventuallyClusterPods(pool, 1)[0]
+
+			// Creation times have a resolution of a second.
+			time.Sleep(time.Until(oldest.CreationTimestamp.Add(1100 * time.Millisecond)))
+			pool = getPool(pool.Name)
+			pool.Spec.Warm = 3
+			Expect(k8sClient.Update(ctx, pool)).To(Succeed())
+			eventuallyClusterPods(pool, 3)
+
+			pool = getPool(pool.Name)
+			pool.Spec.Warm = 1
+			Expect(k8sClient.Update(ctx, pool)).To(Succeed())
+
+			Eventually(func() []string {
+				return podNames(clusterPodsOf(pool))
+			}, pollTimeout, pollInterval).Should(Equal([]string{oldest.Name}))
+			consistentlyClusterPods(pool, 1)
+		})
+	})
 })
 
 // markExited stands in for the kubelet when a cluster pod's container

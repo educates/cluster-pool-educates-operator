@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,11 +32,52 @@ func (r *ClusterPoolReconciler) retire(ctx context.Context, pool *clusterpoolv1a
 	if err != nil {
 		return nil, 0, err
 	}
-	pods, err = r.deleteOutdated(ctx, pool, pods)
-	if err != nil {
+	if pods, err = r.deleteOutdated(ctx, pool, pods); err != nil {
+		return nil, 0, err
+	}
+	if pods, err = r.deleteExcess(ctx, pool, pods); err != nil {
 		return nil, 0, err
 	}
 	return pods, untilTimeout, nil
+}
+
+// deleteExcess deletes the unclaimed cluster pods a pool keeps past its
+// warm count, as when warm is lowered: the least ready first, so starting
+// pods go before ready ones, and the newest starting ones first.
+func (r *ClusterPoolReconciler) deleteExcess(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
+	pods []corev1.Pod) ([]corev1.Pod, error) {
+	var unclaimed []*corev1.Pod
+	for i := range pods {
+		if !isClaimed(&pods[i]) {
+			unclaimed = append(unclaimed, &pods[i])
+		}
+	}
+	excess := len(unclaimed) - int(pool.Spec.Warm)
+	if excess <= 0 {
+		return pods, nil
+	}
+	slices.SortFunc(unclaimed, func(a, b *corev1.Pod) int {
+		switch {
+		case nearerToReady(a, b):
+			return 1
+		case nearerToReady(b, a):
+			return -1
+		}
+		return 0
+	})
+
+	gone := map[string]bool{}
+	for _, pod := range unclaimed[:excess] {
+		deleted, err := r.pods.deleteUnchanged(ctx, pod)
+		if err != nil {
+			return nil, err
+		}
+		if deleted {
+			logf.FromContext(ctx).Info("deleted a cluster pod past the warm count", "pod", pod.Name)
+			gone[pod.Name] = true
+		}
+	}
+	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool { return gone[pod.Name] }), nil
 }
 
 // deleteOutdated deletes a pool's unclaimed cluster pods of an older
