@@ -2,11 +2,13 @@ package e2e
 
 import (
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -72,6 +74,28 @@ var _ = Describe("A claimed cluster", Ordered, func() {
 		Expect(phase).To(Equal(corev1.PodSucceeded))
 		Expect(log).To(ContainSubstring("port 2376 reached=no"))
 		Expect(log).To(ContainSubstring("port 6443 reached=no"))
+	})
+
+	It("goes with the session's namespace within two minutes, and the pool refills", func() {
+		By("deleting the session's namespace, as Educates does when the session ends")
+		deleted := time.Now()
+		Expect(k8sClient.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: s.name}})).To(Succeed())
+		deadline := deleted.Add(2 * time.Minute)
+
+		By("removing the claim, its Secret and its cluster pod within two minutes")
+		for _, obj := range []client.Object{
+			&clusterpoolv1alpha1.ClusterClaim{ObjectMeta: claim.ObjectMeta},
+			&corev1.Secret{ObjectMeta: secret.ObjectMeta},
+			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: clusterPodNamespace, Name: claim.Status.ClusterPod}},
+		} {
+			Eventually(gone(obj)).WithTimeout(time.Until(deadline)).WithPolling(e2eInterval).Should(BeTrue(),
+				"%T %s goes within two minutes of the session's namespace", obj, client.ObjectKeyFromObject(obj))
+		}
+		GinkgoWriter.Printf("The claim, its Secret and its cluster pod went %s after the session's namespace was deleted.\n",
+			time.Since(deleted).Round(time.Second))
+
+		By("returning the pool to its warm count")
+		waitForWarmPool()
 	})
 })
 

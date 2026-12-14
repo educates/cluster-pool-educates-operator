@@ -105,12 +105,28 @@ func newSession() *session {
 
 // claim makes the session's claim on the suite's pool, in the workshop
 // namespace, as Educates makes a Workshop's session object, and returns it.
+// Educates adopts a session object into the session's namespace, with
+// kopf.adopt, which makes the namespace the object's controller and blocks
+// the owner's deletion on it, so the claim goes when the namespace does.
 func (s *session) claim() *clusterpoolv1alpha1.ClusterClaim {
 	GinkgoHelper()
 
+	namespace := &corev1.Namespace{}
+	Expect(k8sClient.Get(ctx, client.ObjectKey{Name: s.name}, namespace)).To(Succeed())
 	claim := &clusterpoolv1alpha1.ClusterClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: s.name, Namespace: environmentName},
-		Spec:       clusterpoolv1alpha1.ClusterClaimSpec{Pool: poolName},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      s.name,
+			Namespace: environmentName,
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion:         "v1",
+				Kind:               "Namespace",
+				Name:               namespace.Name,
+				UID:                namespace.UID,
+				Controller:         ptr.To(true),
+				BlockOwnerDeletion: ptr.To(true),
+			}},
+		},
+		Spec: clusterpoolv1alpha1.ClusterClaimSpec{Pool: poolName},
 	}
 	Expect(k8sClient.Create(ctx, claim)).To(Succeed())
 	return claim
@@ -144,6 +160,14 @@ func waitForReadyClaim(claim *clusterpoolv1alpha1.ClusterClaim) *clusterpoolv1al
 		g.Expect(live.Status.SecretName).NotTo(BeEmpty())
 	}, e2eTimeout, e2eInterval).Should(Succeed(), "the claim %s becomes Ready", claim.Name)
 	return live
+}
+
+// gone reports whether an object no longer exists.
+func gone(obj client.Object) func() bool {
+	key := client.ObjectKeyFromObject(obj)
+	return func() bool {
+		return apierrors.IsNotFound(k8sClient.Get(ctx, key, obj.DeepCopyObject().(client.Object)))
+	}
 }
 
 // ensureNamespace makes a namespace unless it exists, and waits until it is
