@@ -34,6 +34,17 @@ It needs Docker with the containerd image store, whose `docker save`
 keeps an image's index and saves one platform of it, and whose image store
 takes an image of several platforms.
 
+## The published image
+
+GitHub Actions publish the image at
+`ghcr.io/jorgemoralespou/cluster-pool-educates-operator/base-cluster-pod`
+for amd64 and arm64: `:main` from each push to `main`, and from a `v*`
+tag that version, which the operator's release shares, and `:latest`.
+Each platform is built natively, on a runner of its architecture, by
+`build.sh` with `PUSH=digest`, so that its preloaded images are its own,
+and a last job merges the two digests into one manifest list, with no
+emulation.
+
 ## What it does
 
 `/usr/local/bin/cluster-pod`, the entrypoint, run by `docker-init`, in

@@ -40,14 +40,15 @@ training portal that hosts it, is in
 | `hack/cluster-pod/` | Scripts that run a cluster pod image as the operator runs one, with certificates they mint, and check an image against the cluster pod image contract |
 | `hack/lab-sessions/` | Scripts that drive a lab's session as a Learner would and time it, which validate the kagent labs on the operator |
 | `test/e2e/` | The end-to-end suite, run on a kind cluster of its own |
+| `.github/workflows/` | The gate, the release and the end-to-end job GitHub Actions run |
 
 ## Requirements
 
 Go 1.27, Docker, Helm and `kubectl`, and kind for the end-to-end suite.
-Installing needs a cluster that can
-pull from the registry the image is pushed to: an Educates local cluster,
-made with `educates create-cluster`, pulls from its registry on
-`localhost:5001`.
+Installing the published chart needs a cluster that can pull from GHCR.
+Installing a local build needs a cluster that can pull from the registry
+the image is pushed to: an Educates local cluster, made with `educates
+create-cluster`, pulls from its registry on `localhost:5001`.
 
 ## Build
 
@@ -59,8 +60,8 @@ make docker-push           # pushes it
 
 The image is `localhost:5001/cluster-pool/operator:latest` unless `IMG`
 names another, as in `make docker-build docker-push
-IMG=localhost:5001/cluster-pool/operator:dev`. Images build for the
-host's platform alone. A multiarch image is built and pushed only when
+IMG=localhost:5001/cluster-pool/operator:dev`. Images built locally build
+for the host's platform alone. A multiarch image is built and pushed only when
 asked for, by naming its platforms:
 
 ```sh
@@ -162,10 +163,58 @@ and a session's end freeing its cluster pod.
 [Validating the kagent labs on the operator](docs/validation/kagent-labs.md)
 gives the steps.
 
+## CI and releases
+
+```sh
+make ci                    # everything the gate runs
+```
+
+`make ci` fails when what `make manifests`, `make generate` and `make
+fmt` write differs from what is committed, then vets and builds the
+code, runs the envtest suite and golangci-lint, and lints and renders the
+chart with `make chart-lint`. GitHub Actions run it on every pull request
+and push to `main`, in `.github/workflows/ci.yaml`, and run the
+end-to-end suite, `make e2e`, on `main` and on `v*` tags, in
+`.github/workflows/e2e.yaml`.
+
+`.github/workflows/release.yaml` runs the gate again, then publishes to
+GHCR:
+
+| What | Where | Tags |
+| --- | --- | --- |
+| The operator image, for amd64 and arm64 | `ghcr.io/jorgemoralespou/cluster-pool-educates-operator` | `main` from each push to `main`; a `v*` tag's own and `latest` |
+| The base cluster pod image, for amd64 and arm64 | `ghcr.io/jorgemoralespou/cluster-pool-educates-operator/base-cluster-pod` | The same as the operator's |
+| The chart | `oci://ghcr.io/jorgemoralespou/charts/cluster-pool-educates-operator` | A `v*` tag's version, without its `v` |
+
+A release is a `v*` tag pushed, such as `v0.2.0`: both images are
+published as `v0.2.0` and `latest`, the chart is packaged as version
+`0.2.0` with the appVersion `v0.2.0`, the operator image's tag it runs,
+and a GitHub Release carries the chart. The operator image cross-compiles
+for both architectures. The base cluster pod image is built natively on a
+runner of each architecture, each with its own preload, and the two are
+merged into one manifest list, as its
+[README](images/base-cluster-pod/README.md#the-published-image) says.
+
 ## Install
 
-Push the image to the cluster's registry, then install the chart in a
-namespace of its own:
+Install the published chart of a release in a namespace of its own,
+naming the release's version without its `v`:
+
+```sh
+helm install cluster-pool oci://ghcr.io/jorgemoralespou/charts/cluster-pool-educates-operator \
+  --version <version> \
+  --namespace cluster-pool-system --create-namespace
+```
+
+It runs the operator image of its release,
+`ghcr.io/jorgemoralespou/cluster-pool-educates-operator`, tagged as the
+release: an empty `image.tag` means the chart's appVersion.
+
+### From a local build
+
+The chart in this repository installs an operator image built locally.
+Push the image to the cluster's registry, then install the chart, naming
+the image's repository and tag:
 
 ```sh
 make docker-build docker-push IMG=localhost:5001/cluster-pool/operator:dev
@@ -175,6 +224,11 @@ helm install cluster-pool charts/cluster-pool-educates-operator \
   --set image.repository=localhost:5001/cluster-pool/operator \
   --set image.tag=dev
 ```
+
+With `--set image.tag=main` and no repository, the same chart runs the
+operator image each push to `main` publishes, pulled every time.
+
+### What the chart installs
 
 The chart installs, in the release's namespace, the operator's
 Deployment, one replica with leader election, its ServiceAccount and a
