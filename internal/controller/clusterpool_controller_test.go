@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -34,6 +36,17 @@ var _ = Describe("ClusterPool", func() {
 			err := k8sClient.Create(ctx, newPool("too-small", 3, 2))
 			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "got %v", err)
 			Expect(err.Error()).To(ContainSubstring("maximum must not be below warm"))
+		})
+
+		It("rejects a name that cannot prefix its cluster pods' Service names", func() {
+			// A Service's name is a DNS label of at most 63 characters, and
+			// a cluster pod's, which its Service takes, adds six to the
+			// pool's.
+			for _, name := range []string{"kagent.v2", "1kagent", strings.Repeat("k", 58)} {
+				err := k8sClient.Create(ctx, newPool(name, 1, 1))
+				Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%s: got %v", name, err)
+			}
+			Expect(k8sClient.Create(ctx, newPool(strings.Repeat("k", 57), 1, 1))).To(Succeed())
 		})
 
 		It("rejects raising warm above the maximum", func() {

@@ -133,7 +133,10 @@ const (
 )
 
 // ClusterPool keeps the cluster pods of one kind of cluster, between a warm
-// count and a hard maximum.
+// count and a hard maximum. Its name, and a suffix of six characters, name
+// its cluster pods and their Services, so it is a DNS label of at most 57
+// characters.
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 57 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="the name must be a DNS label, starting with a letter, of at most 57 characters"
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster
 // +kubebuilder:subresource:status
