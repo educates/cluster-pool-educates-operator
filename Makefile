@@ -8,8 +8,8 @@ SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
 # The operator image for local work, pushed to the local cluster's
-# registry. GitHub Actions publish the released images to GHCR, naming
-# their own (.github/workflows/release.yaml).
+# registry. GitHub Actions publish the operator image to GHCR, naming their
+# own (.github/workflows/release.yaml).
 IMG ?= localhost:5001/cluster-pool/operator:latest
 CONTAINER_TOOL ?= docker
 
