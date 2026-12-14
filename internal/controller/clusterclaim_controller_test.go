@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,13 +32,52 @@ var _ = Describe("ClusterClaim", func() {
 	var stopManager func()
 
 	BeforeEach(func() {
-		ensureNamespaceExists(workshopNamespace)
 		stopManager = startManager()
 	})
 
 	AfterEach(func() {
 		stopManager()
 		cleanup()
+	})
+
+	Describe("its API", func() {
+		It("shows the claim's pool, phase and cluster pod to kubectl get", func() {
+			pool := newPool("printed", 1, 1)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			claim := newClaim("lab-kagent-w01-s016", pool.Name)
+			Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+			pod := eventuallyBoundClusterPod(claim)
+
+			Eventually(func() map[string]string {
+				return tableColumns("/apis/clusterpool.operators.educates.dev/v1alpha1/namespaces/" +
+					workshopNamespace + "/clusterclaims/" + claim.Name)
+			}, pollTimeout, pollInterval).Should(SatisfyAll(
+				HaveKeyWithValue("Pool", "printed"),
+				HaveKeyWithValue("Phase", "Bound"),
+				HaveKeyWithValue("Cluster Pod", pod.Name),
+			))
+		})
+
+		It("refuses a change to the claim's pool", func() {
+			claim := newClaim("lab-kagent-w01-s012", "kagent")
+			Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+
+			claim.Spec.Pool = "base"
+			err := k8sClient.Update(ctx, claim)
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "got %v", err)
+			Expect(err.Error()).To(ContainSubstring("pool cannot be changed"))
+		})
+
+		It("refuses a claim without a pool", func() {
+			err := k8sClient.Create(ctx, newClaim("lab-kagent-w01-s013", ""))
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "got %v", err)
+		})
+
+		It("refuses a name longer than a session's, which labels its workshop pod", func() {
+			err := k8sClient.Create(ctx, newClaim(strings.Repeat("s", 64), "kagent"))
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "got %v", err)
+			Expect(k8sClient.Create(ctx, newClaim(strings.Repeat("s", 63), "kagent"))).To(Succeed())
+		})
 	})
 
 	Describe("binding", func() {
@@ -231,6 +271,59 @@ var _ = Describe("ClusterClaim", func() {
 				return claimEvents(claim)
 			}, pollTimeout, pollInterval).Should(ContainElement(
 				claimEvent{Type: corev1.EventTypeNormal, Reason: "Ready", ClusterPod: pod.Name}))
+		})
+	})
+
+	Describe("a restarted operator", func() {
+		It("keeps every binding, read from the cluster pods, and mints nothing again for a Ready claim", func() {
+			pool := newPool("restarted", 2, 3)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			pods := eventuallyClusterPods(pool, 2)
+			markReady(&pods[0])
+
+			ready := newClaim("lab-kagent-w01-s014", pool.Name)
+			Expect(k8sClient.Create(ctx, ready)).To(Succeed())
+			Expect(eventuallyBoundClusterPod(ready).Name).To(Equal(pods[0].Name))
+			secret := eventuallyClaimSecret(ready)
+
+			starting := newClaim("lab-kagent-w01-s015", pool.Name)
+			Expect(k8sClient.Create(ctx, starting)).To(Succeed())
+			Expect(eventuallyBoundClusterPod(starting).Name).To(Equal(pods[1].Name))
+			eventuallyClusterPods(pool, 3)
+
+			// The operator stops, and the claims' statuses are lost with it:
+			// only the cluster pods' labels still record the bindings.
+			stopManager()
+			for _, claim := range []*clusterpoolv1alpha1.ClusterClaim{ready, starting} {
+				live := getClaim(Default, claim)
+				live.Status = clusterpoolv1alpha1.ClusterClaimStatus{}
+				Expect(k8sClient.Status().Update(ctx, live)).To(Succeed())
+			}
+			stopManager = startManager()
+
+			Eventually(func(g Gomega) {
+				status := getClaim(g, ready).Status
+				g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimReady))
+				g.Expect(status.ClusterPod).To(Equal(pods[0].Name))
+				g.Expect(status.SecretName).To(Equal(secret.Name))
+				status = getClaim(g, starting).Status
+				g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimBound))
+				g.Expect(status.ClusterPod).To(Equal(pods[1].Name))
+			}, pollTimeout, pollInterval).Should(Succeed())
+			Consistently(func(g Gomega) {
+				g.Expect(boundClusterPods(ready)).To(ConsistOf(HaveField("Name", pods[0].Name)))
+				g.Expect(boundClusterPods(starting)).To(ConsistOf(HaveField("Name", pods[1].Name)))
+				same := &corev1.Secret{}
+				g.Expect(k8sClient.Get(ctx, clientKey(secret), same)).To(Succeed())
+				g.Expect(same.UID).To(Equal(secret.UID))
+				g.Expect(same.ResourceVersion).To(Equal(secret.ResourceVersion))
+				g.Expect(same.Data).To(Equal(secret.Data))
+			}, 2*time.Second, pollInterval).Should(Succeed())
+			consistentlyClusterPods(pool, 3)
+
+			// The claim still starting gets its Secret once its pod is ready.
+			markReady(&pods[1])
+			eventuallyClaimSecret(starting)
 		})
 	})
 

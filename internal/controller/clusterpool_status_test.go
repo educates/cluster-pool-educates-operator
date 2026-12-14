@@ -57,7 +57,9 @@ var _ = Describe("A ClusterPool's status and events", func() {
 		}, pollTimeout, pollInterval).Should(Succeed())
 
 		// A claimed pod counts as claimed, and its replacement as starting.
-		bindClusterPod(&pods[0], "session-1")
+		claim := newClaim("lab-kagent-w01-counted", pool.Name)
+		Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+		eventuallyBoundClusterPod(claim)
 
 		Eventually(func(g Gomega) {
 			g.Expect(poolCounts(g, pool.Name)).To(Equal(counts{Warm: 1, Starting: 1, Claimed: 1}))
@@ -174,15 +176,22 @@ func poolEvents(pool *clusterpoolv1alpha1.ClusterPool) []poolEvent {
 	return events
 }
 
-// printedColumns reads a pool as kubectl get prints it: the API server's
-// table, from the CRD's printer columns, by column name.
+// printedColumns reads a pool as kubectl get prints it.
 func printedColumns(name string) map[string]string {
+	GinkgoHelper()
+
+	return tableColumns("/apis/clusterpool.operators.educates.dev/v1alpha1/clusterpools/" + name)
+}
+
+// tableColumns reads an object as kubectl get prints it: the API server's
+// table, from the CRD's printer columns, by column name.
+func tableColumns(path string) map[string]string {
 	GinkgoHelper()
 
 	clientset, err := kubernetes.NewForConfig(cfg)
 	Expect(err).NotTo(HaveOccurred())
 	raw, err := clientset.Discovery().RESTClient().Get().
-		AbsPath("/apis/clusterpool.operators.educates.dev/v1alpha1/clusterpools", name).
+		AbsPath(path).
 		SetHeader("Accept", "application/json;as=Table;v=v1;g=meta.k8s.io").
 		DoRaw(ctx)
 	Expect(err).NotTo(HaveOccurred())

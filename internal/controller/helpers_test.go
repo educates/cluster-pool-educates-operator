@@ -42,6 +42,7 @@ func startManager() (stop func()) {
 	GinkgoHelper()
 
 	ensureNamespaceExists(clusterPodNamespace)
+	ensureNamespaceExists(workshopNamespace)
 
 	options := Options{ClusterPodNamespace: clusterPodNamespace}
 	skipNameValidation := true

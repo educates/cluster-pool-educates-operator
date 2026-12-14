@@ -13,7 +13,6 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/apimachinery/pkg/util/uuid"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
@@ -181,28 +180,21 @@ var _ = Describe("ClusterPool", func() {
 			pods := eventuallyClusterPods(pool, 2)
 
 			// One claimed: the pool starts a third pod to keep two unclaimed.
-			bindClusterPod(&pods[0], "session-1")
-			pods = eventuallyClusterPods(pool, 3)
+			first := newClaim("lab-kagent-w01-capped-1", pool.Name)
+			Expect(k8sClient.Create(ctx, first)).To(Succeed())
+			Expect(pods).To(ContainElement(HaveField("Name", eventuallyBoundClusterPod(first).Name)))
+			eventuallyClusterPods(pool, 3)
 
 			// Two claimed: keeping two unclaimed would take four, past the
 			// maximum of three.
-			bindClusterPod(unclaimedOf(pods)[0], "session-2")
+			second := newClaim("lab-kagent-w01-capped-2", pool.Name)
+			Expect(k8sClient.Create(ctx, second)).To(Succeed())
+			eventuallyBoundClusterPod(second)
 			consistentlyClusterPods(pool, 3)
+			Expect(unclaimedOf(clusterPodsOf(pool))).To(HaveLen(1))
 		})
 	})
 })
-
-// bindClusterPod writes on a cluster pod the labels of a binding to a claim
-// named after a session, standing in for the claim's binding.
-func bindClusterPod(pod *corev1.Pod, session string) {
-	GinkgoHelper()
-
-	patch := client.MergeFrom(pod.DeepCopy())
-	pod.Labels[clusterpoolv1alpha1.LabelClaimNamespace] = "lab-kagent-w01"
-	pod.Labels[clusterpoolv1alpha1.LabelClaimName] = session
-	pod.Labels[clusterpoolv1alpha1.LabelClaimUID] = string(uuid.NewUUID())
-	Expect(k8sClient.Patch(ctx, pod, patch)).To(Succeed())
-}
 
 // unclaimedOf returns the cluster pods bound to no claim.
 func unclaimedOf(pods []corev1.Pod) []*corev1.Pod {
