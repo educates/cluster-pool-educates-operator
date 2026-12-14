@@ -1,0 +1,10 @@
+# The kind cluster's configuration. The entrypoint sets over it what the
+# cluster pod image contract fixes: the cluster's name, the API server's
+# address and port, a kubeadm patch naming the Service's DNS name in the API
+# server's certificate, and the mounts of the given CA on the first node,
+# which must be a control plane. An image built on this one may replace this
+# file to create its cluster differently.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
