@@ -435,7 +435,7 @@ var _ = Describe("ClusterClaim", func() {
 			Eventually(func(g Gomega) {
 				status := getClaim(g, claim).Status
 				g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimPending))
-				g.Expect(meta.FindStatusCondition(status.Conditions, "Bound")).To(SatisfyAll(
+				g.Expect(meta.FindStatusCondition(status.Conditions, "Authorized")).To(SatisfyAll(
 					HaveField("Status", metav1.ConditionFalse),
 					HaveField("Reason", "PoolNotFound"),
 				))
@@ -486,12 +486,15 @@ func claimEvents(claim *clusterpoolv1alpha1.ClusterClaim) []claimEvent {
 // claim is made.
 const workshopNamespace = "lab-kagent-w01"
 
-// newClaim returns a claim on a pool, in the workshop namespace.
+// newClaim returns a claim on a pool, in the workshop namespace, as a live
+// session makes it: it makes the session's WorkshopSession, of the workshop
+// namespace's WorkshopEnvironment, which Educates makes before a session's
+// objects.
 func newClaim(name, pool string) *clusterpoolv1alpha1.ClusterClaim {
-	return &clusterpoolv1alpha1.ClusterClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: workshopNamespace},
-		Spec:       clusterpoolv1alpha1.ClusterClaimSpec{Pool: pool},
-	}
+	GinkgoHelper()
+
+	ensureLiveSession(workshopNamespace, name)
+	return claimIn(workshopNamespace, name, pool)
 }
 
 // getClaim re-reads a claim.

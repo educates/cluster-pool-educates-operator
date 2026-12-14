@@ -104,6 +104,8 @@ func cleanup() {
 	for i := range services.Items {
 		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &services.Items[i]))).To(Succeed())
 	}
+
+	cleanupEducates()
 }
 
 // quantity parses a resource quantity.

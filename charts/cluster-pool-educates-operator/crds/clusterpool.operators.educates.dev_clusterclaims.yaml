@@ -82,7 +82,8 @@ spec:
                   pods' namespace.
                 type: string
               conditions:
-                description: Conditions hold the claim's Bound and Ready conditions.
+                description: Conditions hold the claim's Authorized, Bound and Ready
+                  conditions.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
