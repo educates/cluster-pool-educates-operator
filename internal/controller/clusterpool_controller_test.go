@@ -305,6 +305,62 @@ var _ = Describe("A cluster pod's own objects", func() {
 	})
 })
 
+var _ = Describe("A cluster pod's start", func() {
+	var stopManager func()
+
+	BeforeEach(func() {
+		stopManager = startManager()
+	})
+
+	AfterEach(func() {
+		stopManager()
+		cleanup()
+	})
+
+	It("is held from scheduling until its own objects exist, its NetworkPolicy admitting nothing", func() {
+		watching, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		pods, err := watching.Watch(ctx, &corev1.PodList{}, client.InNamespace(clusterPodNamespace),
+			client.MatchingLabels{clusterpoolv1alpha1.LabelPool: "held-from-scheduling"})
+		Expect(err).NotTo(HaveOccurred())
+		defer pods.Stop()
+
+		pool := newPool("held-from-scheduling", 1, 1)
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+
+		// Each version of the pod in turn, as the API server records it,
+		// until the scheduler may place it.
+		var created, schedulable *corev1.Pod
+		deadline := time.After(pollTimeout)
+		for schedulable == nil {
+			select {
+			case event := <-pods.ResultChan():
+				pod, ok := event.Object.(*corev1.Pod)
+				if !ok {
+					continue
+				}
+				if created == nil {
+					created = pod
+					Expect(created.Spec.SchedulingGates).NotTo(BeEmpty(), "the pod is created held from scheduling")
+				}
+				if len(pod.Spec.SchedulingGates) == 0 {
+					schedulable = pod
+				}
+			case <-deadline:
+				Fail("the cluster pod is never let be scheduled")
+			}
+		}
+
+		// By the time it may be scheduled, its own objects exist.
+		policy := networkPolicyOf(Default, schedulable)
+		Expect(isControlledBy(policy, schedulable.UID)).To(BeTrue(), "the NetworkPolicy is owned by its pod")
+		Expect(policy.Spec.PolicyTypes).To(Equal([]networkingv1.PolicyType{networkingv1.PolicyTypeIngress}))
+		Expect(policy.Spec.Ingress).To(BeEmpty())
+		Expect(k8sClient.Get(ctx, clientKey(schedulable), &corev1.Service{})).To(Succeed())
+		Expect(secretsOwnedBy(schedulable)).To(HaveLen(2))
+	})
+})
+
 // selects reports whether a label selector given as a map selects a pod,
 // and selects something.
 func selects(selector map[string]string, pod *corev1.Pod) bool {

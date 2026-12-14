@@ -309,6 +309,14 @@ Each cluster pod has CAs of its own. Everything made for a cluster pod is
 owned by it, so deleting the pod deletes the rest, and deleting the pool
 deletes its cluster pods.
 
+The operator creates each cluster pod held from scheduling, by the
+scheduling gate `clusterpool.operators.educates.dev/cluster-pod-objects`,
+makes its NetworkPolicy, Secrets and Service, and then removes the gate.
+So a cluster pod never runs before its NetworkPolicy polices it, and it
+starts with its Secret there to mount. `kubectl get pods` shows a pod
+`SchedulingGated` for that moment; one that stays so is waiting for the
+operator, whose log says why.
+
 Every one of them carries the label
 `clusterpool.operators.educates.dev/pool` naming its pool, and
 `clusterpool.operators.educates.dev/cluster-pod` naming its cluster pod:

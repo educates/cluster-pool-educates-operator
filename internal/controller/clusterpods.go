@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 
 	corev1 "k8s.io/api/core/v1"
@@ -72,16 +73,38 @@ func (c *clusterPods) create(ctx context.Context, pool *clusterpoolv1alpha1.Clus
 }
 
 // ensureObjects creates what a cluster pod is missing of its own objects,
-// its Secrets, its Service and its NetworkPolicy, and keeps its
-// NetworkPolicy in step with its binding.
+// its NetworkPolicy, its Secrets and its Service, keeps its NetworkPolicy
+// in step with its binding, and then lets the pod be scheduled. The pod is
+// created held from scheduling, so it never runs before its NetworkPolicy
+// polices it, and every object is owned by it from the start.
 func (c *clusterPods) ensureObjects(ctx context.Context, pod *corev1.Pod) error {
+	if err := c.ensureNetworkPolicy(ctx, pod); err != nil {
+		return err
+	}
 	if err := c.ensureSecrets(ctx, pod); err != nil {
 		return err
 	}
 	if err := c.createIfMissing(ctx, clusterPodService(pod)); err != nil {
 		return err
 	}
-	return c.ensureNetworkPolicy(ctx, pod)
+	return c.letSchedule(ctx, pod)
+}
+
+// letSchedule removes the scheduling gate that holds a cluster pod until
+// its own objects exist, so the scheduler places it.
+func (c *clusterPods) letSchedule(ctx context.Context, pod *corev1.Pod) error {
+	gates := slices.DeleteFunc(slices.Clone(pod.Spec.SchedulingGates), func(gate corev1.PodSchedulingGate) bool {
+		return gate.Name == clusterpoolv1alpha1.SchedulingGateClusterPodObjects
+	})
+	if len(gates) == len(pod.Spec.SchedulingGates) {
+		return nil
+	}
+	patch := client.MergeFrom(pod.DeepCopy())
+	pod.Spec.SchedulingGates = gates
+	if err := c.client.Patch(ctx, pod, patch); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("let the cluster pod %s be scheduled: %w", pod.Name, err)
+	}
+	return nil
 }
 
 // ensureNetworkPolicy creates a cluster pod's NetworkPolicy, or updates it

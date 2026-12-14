@@ -48,7 +48,8 @@ func clusterPodName(pool *clusterpoolv1alpha1.ClusterPool) string {
 }
 
 // clusterPod returns a cluster pod of a pool, named name, in the cluster
-// pods' namespace, owned by the pool.
+// pods' namespace, owned by the pool, and held from scheduling until its
+// own objects exist.
 func clusterPod(pool *clusterpoolv1alpha1.ClusterPool, name, namespace string) *corev1.Pod {
 	template := pool.Spec.Template
 	labels := clusterPodLabels(pool.Name, name)
@@ -61,7 +62,8 @@ func clusterPod(pool *clusterpoolv1alpha1.ClusterPool, name, namespace string) *
 			OwnerReferences: []metav1.OwnerReference{poolOwnerReference(pool)},
 		},
 		Spec: corev1.PodSpec{
-			RestartPolicy: corev1.RestartPolicyNever,
+			SchedulingGates: []corev1.PodSchedulingGate{{Name: clusterpoolv1alpha1.SchedulingGateClusterPodObjects}},
+			RestartPolicy:   corev1.RestartPolicyNever,
 			Containers: []corev1.Container{{
 				Name:            clusterPodContainer,
 				Image:           template.Image,

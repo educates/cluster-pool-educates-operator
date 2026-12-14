@@ -14,6 +14,13 @@ const (
 	// template from those of an older one.
 	LabelTemplateHash = "clusterpool.operators.educates.dev/template-hash"
 
+	// SchedulingGateClusterPodObjects holds a cluster pod from scheduling
+	// until the operator has made its own objects: its NetworkPolicy, which
+	// admits nothing while the pod is unclaimed, its Service and its
+	// Secrets. The operator creates every cluster pod with it, and removes
+	// it once they exist, so a cluster pod never runs without them.
+	SchedulingGateClusterPodObjects = "clusterpool.operators.educates.dev/cluster-pod-objects"
+
 	// AnnotationFirstReady records on a cluster pod when the operator first
 	// saw it ready, as an RFC 3339 time. A cluster pod with it has passed
 	// its start, so its pool's startup timeout no longer applies to it.
