@@ -1,6 +1,8 @@
 package e2e
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -55,7 +57,40 @@ var _ = Describe("A claimed cluster", Ordered, func() {
 		Expect(log).To(MatchRegexp(`(?m)^session-control-plane +Ready `))
 		Expect(log).To(MatchRegexp(`(?m)^docker server [0-9]+\.`))
 	})
+
+	It("refuses a pod in the workshop namespace without the session's label, on both ports", func() {
+		host := serviceDNSName(claim.Status.ClusterPod)
+
+		By("reaching both ports from a pod labelled with the session's name, the same way")
+		phase, log := newProbe(s.name+"-labelled", reachScript(host)).asSessionPod(s.name, secret.Name).run()
+		Expect(phase).To(Equal(corev1.PodSucceeded))
+		Expect(log).To(ContainSubstring("port 2376 reached=yes"))
+		Expect(log).To(ContainSubstring("port 6443 reached=yes"))
+
+		By("reaching neither port from a pod without the label")
+		phase, log = newProbe(s.name+"-unlabelled", reachScript(host)).run()
+		Expect(phase).To(Equal(corev1.PodSucceeded))
+		Expect(log).To(ContainSubstring("port 2376 reached=no"))
+		Expect(log).To(ContainSubstring("port 6443 reached=no"))
+	})
 })
+
+// reachScript is what a pod runs to learn whether it reaches the cluster
+// pod's Service on the Docker and API server ports: a TCP connection to
+// each, tried three times, after the name resolves.
+func reachScript(host string) string {
+	return fmt.Sprintf(`
+host=%s
+getent hosts "$host" || { echo "cannot resolve $host"; exit 1; }
+for port in 2376 6443; do
+  reached=no
+  for i in 1 2 3; do
+    if nc -z -w 5 "$host" "$port"; then reached=yes; break; fi
+  done
+  echo "port $port reached=$reached"
+done
+`, host)
+}
 
 // serviceDNSName is the DNS name of a cluster pod's Service, which the
 // claim's Secret names.

@@ -160,6 +160,9 @@ e2e: ## Create the e2e kind cluster, load the images, install Educates' two CRDs
 e2e-cluster: ## Create the e2e kind cluster, unless it exists, and write its kubeconfig.
 	@[ -n "$(E2E_KUBECONFIG)" ] || { echo "ERROR: E2E_KUBECONFIG names no file." >&2; exit 1; }
 	@mkdir -p "$(dir $(E2E_KUBECONFIG))"
+	@# kind's own network plugin, kindnetd, enforces NetworkPolicies with the
+	@# kube-network-policies controller it embeds, so the cluster needs no
+	@# other plugin for the suite's check of a pod without the session's label.
 	@if kind get clusters 2> /dev/null | grep -qx "$(E2E_CLUSTER)"; then \
 		echo "The kind cluster $(E2E_CLUSTER) exists."; \
 		kind export kubeconfig --name "$(E2E_CLUSTER)" --kubeconfig "$(E2E_KUBECONFIG)"; \
