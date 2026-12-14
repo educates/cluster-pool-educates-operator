@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -48,6 +49,10 @@ type ClusterClaimReconciler struct {
 	// Recorder records events on the claims.
 	Recorder events.EventRecorder
 
+	// ReleaseTimeout bounds how long a claim being deleted waits for its
+	// cluster pod to go before it goes anyway.
+	ReleaseTimeout time.Duration
+
 	// pods reads, creates and binds the cluster pods.
 	pods *clusterPods
 }
@@ -66,14 +71,18 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !claim.DeletionTimestamp.IsZero() {
-		return ctrl.Result{}, nil
+		return r.release(ctx, claim)
+	}
+	if err := r.ensureReleaseFinalizer(ctx, claim); err != nil {
+		return ctrl.Result{}, err
 	}
 	// A Failed claim stays so: it binds no other cluster pod.
 	if claim.Status.Phase == clusterpoolv1alpha1.ClusterClaimFailed {
 		return ctrl.Result{}, nil
 	}
 
-	// The cluster pod bound to the claim, binding one when none is. Losing a
+	// The cluster pod bound to the claim, binding one when none is and the
+	// claim's checks admit it. A bound claim is not checked again. Losing a
 	// race for a pod, to another claim or to the pod's own change, leaves
 	// the claim to choose again among what is left. Each attempt first reads
 	// the claim's binding from the pods, so one that bound a pod before it
@@ -82,6 +91,7 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	var pod *corev1.Pod
 	var unbound *metav1.Condition
 	var failure *claimFailure
+	authorized := authorizedCondition(claim)
 	err := retry.OnError(retry.DefaultRetry, lostRace, func() (err error) {
 		if pod, err = r.pods.boundTo(ctx, claim); pod != nil || err != nil {
 			return err
@@ -89,7 +99,13 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		if failure, err = r.lostClusterPod(ctx, claim); failure != nil || err != nil {
 			return err
 		}
-		pod, unbound, err = r.bind(ctx, claim)
+		var pool *clusterpoolv1alpha1.ClusterPool
+		if pool, authorized, err = r.authorize(ctx, claim); pool == nil || err != nil {
+			unbound = unboundCondition(clusterpoolv1alpha1.ReasonNotAuthorized,
+				"The claim binds a cluster pod once it is authorized.")
+			return err
+		}
+		pod, unbound, err = r.bind(ctx, claim, pool)
 		return err
 	})
 	if err != nil {
@@ -109,26 +125,18 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 	}
 
-	return ctrl.Result{}, r.updateStatus(ctx, claim, pod, unbound, written)
+	if err := r.updateStatus(ctx, claim, pod, authorized, unbound, written); err != nil {
+		return ctrl.Result{}, err
+	}
+	return recheck(authorized), nil
 }
 
-// bind binds a claim to the unclaimed cluster pod of its pool nearest to
-// ready, or to a new one when it has none and is below its maximum. When it
-// binds none, it returns the claim's Bound condition saying why.
-func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) (*corev1.Pod, *metav1.Condition, error) {
-	pool := &clusterpoolv1alpha1.ClusterPool{}
-	err := r.Get(ctx, types.NamespacedName{Name: claim.Spec.Pool}, pool)
-	switch {
-	case apierrors.IsNotFound(err):
-		return nil, unboundCondition(clusterpoolv1alpha1.ReasonPoolNotFound,
-			fmt.Sprintf("The cluster pool %s does not exist.", claim.Spec.Pool)), nil
-	case err != nil:
-		return nil, nil, err
-	case !pool.DeletionTimestamp.IsZero():
-		return nil, unboundCondition(clusterpoolv1alpha1.ReasonPoolNotFound,
-			fmt.Sprintf("The cluster pool %s is being deleted.", claim.Spec.Pool)), nil
-	}
-
+// bind binds an admitted claim to the unclaimed cluster pod of its pool
+// nearest to ready, or to a new one when it has none and is below its
+// maximum. When it binds none, it returns the claim's Bound condition saying
+// why.
+func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim,
+	pool *clusterpoolv1alpha1.ClusterPool) (*corev1.Pod, *metav1.Condition, error) {
 	pods, err := r.pods.ofPool(ctx, pool)
 	if err != nil {
 		return nil, nil, err
@@ -215,12 +223,13 @@ func nearerToReady(pod, other *corev1.Pod) bool {
 	return pod.Name < other.Name
 }
 
-// updateStatus mirrors a claim's binding in its status: the cluster pod
-// bound to it, or the Bound condition saying why none is, and whether its
-// Secret is written. It records an event when the binding changes and when
-// the claim becomes ready.
+// updateStatus mirrors a claim's binding in its status: its Authorized
+// condition, the cluster pod bound to it, or the Bound condition saying why
+// none is, and whether its Secret is written. It records an event when its
+// checks refuse it, when the binding changes and when the claim becomes
+// ready.
 func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim,
-	pod *corev1.Pod, unbound *metav1.Condition, written bool) error {
+	pod *corev1.Pod, authorized, unbound *metav1.Condition, written bool) error {
 	original := claim.DeepCopy()
 
 	status := &claim.Status
@@ -251,6 +260,8 @@ func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *cluste
 		ready.Message = fmt.Sprintf("Cluster pod %s is ready, and the Secret %s holds what the claimant needs to use it.",
 			pod.Name, status.SecretName)
 	}
+	authorized.ObservedGeneration = claim.Generation
+	meta.SetStatusCondition(&status.Conditions, *authorized)
 	bound.ObservedGeneration, ready.ObservedGeneration = claim.Generation, claim.Generation
 	meta.SetStatusCondition(&status.Conditions, *bound)
 	meta.SetStatusCondition(&status.Conditions, ready)
@@ -262,9 +273,12 @@ func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *cluste
 		return fmt.Errorf("update the status: %w", err)
 	}
 
+	r.recordAuthorization(claim, meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ConditionAuthorized), authorized)
 	r.recordLostClusterPod(original, claim)
-	if previous := meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ConditionBound); previous == nil ||
-		previous.Reason != bound.Reason || original.Status.ClusterPod != status.ClusterPod {
+	// A claim its checks refuse has the refusal's event alone.
+	previous := meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ConditionBound)
+	if bound.Reason != clusterpoolv1alpha1.ReasonNotAuthorized &&
+		(previous == nil || previous.Reason != bound.Reason || original.Status.ClusterPod != status.ClusterPod) {
 		r.recordBinding(claim, pod, bound)
 	}
 	if written && !meta.IsStatusConditionTrue(original.Status.Conditions, clusterpoolv1alpha1.ConditionReady) {
@@ -286,8 +300,8 @@ func (r *ClusterClaimReconciler) recordBinding(claim *clusterpoolv1alpha1.Cluste
 }
 
 // SetupWithManager registers the reconciler, which watches the claims, the
-// cluster pods bound to them, and the pools and cluster pods a waiting
-// claim waits for.
+// cluster pods bound to them, the pools and cluster pods a waiting claim
+// waits for, and the namespaces and Educates objects its checks read.
 func (r *ClusterClaimReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &clusterpoolv1alpha1.ClusterClaim{}, claimPoolField,
 		func(obj client.Object) []string {
@@ -299,6 +313,9 @@ func (r *ClusterClaimReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&clusterpoolv1alpha1.ClusterClaim{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfClusterPod)).
 		Watches(&clusterpoolv1alpha1.ClusterPool{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfPool)).
+		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(r.claimsInNamespace)).
+		Watches(educatesObject(workshopEnvironmentGVK), handler.EnqueueRequestsFromMapFunc(r.claimsInNamespace)).
+		Watches(educatesObject(workshopSessionGVK), handler.EnqueueRequestsFromMapFunc(claimOfWorkshopSession)).
 		// Many sessions start together when a workshop opens, and each claim
 		// mints keys once its pod is ready, so claims are reconciled side by
 		// side. Binding is safe so: a claim binds a pod only at the version

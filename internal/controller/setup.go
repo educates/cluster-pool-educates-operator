@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"cmp"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -19,6 +21,15 @@ type Options struct {
 	// ClusterPodNamespace is the namespace the cluster pods run in, which
 	// the chart creates.
 	ClusterPodNamespace string
+
+	// ReleaseTimeout bounds how long a claim being deleted waits for its
+	// cluster pod to go before it goes anyway. Zero means
+	// DefaultReleaseTimeout.
+	ReleaseTimeout time.Duration
+
+	// SweepInterval is how often the sweep deletes the claimed cluster pods
+	// whose claim is gone. Zero means DefaultSweepInterval.
+	SweepInterval time.Duration
 }
 
 // CacheOptions returns the manager's cache options. The operator's grants
@@ -55,12 +66,19 @@ func SetupWithManager(mgr ctrl.Manager, options Options) error {
 		return fmt.Errorf("set up the cluster pool controller: %w", err)
 	}
 	if err := (&ClusterClaimReconciler{
-		Client:    mgr.GetClient(),
-		APIReader: mgr.GetAPIReader(),
-		Recorder:  recorder,
-		pods:      pods,
+		Client:         mgr.GetClient(),
+		APIReader:      mgr.GetAPIReader(),
+		Recorder:       recorder,
+		ReleaseTimeout: cmp.Or(options.ReleaseTimeout, DefaultReleaseTimeout),
+		pods:           pods,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the cluster claim controller: %w", err)
+	}
+	if err := mgr.Add(&clusterPodSweep{
+		pods:     pods,
+		interval: cmp.Or(options.SweepInterval, DefaultSweepInterval),
+	}); err != nil {
+		return fmt.Errorf("set up the sweep of cluster pods: %w", err)
 	}
 	return nil
 }

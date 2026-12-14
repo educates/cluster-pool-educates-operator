@@ -7,6 +7,14 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
   - secrets
   verbs:
   - create
@@ -15,10 +23,11 @@ rules:
   - clusterpool.operators.educates.dev
   resources:
   - clusterclaims
-  - clusterpools
   verbs:
   - get
   - list
+  - patch
+  - update
   - watch
 - apiGroups:
   - clusterpool.operators.educates.dev
@@ -37,12 +46,29 @@ rules:
   - patch
   - update
 - apiGroups:
+  - clusterpool.operators.educates.dev
+  resources:
+  - clusterpools
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - events.k8s.io
   resources:
   - events
   verbs:
   - create
   - patch
+- apiGroups:
+  - training.educates.dev
+  resources:
+  - workshopenvironments
+  - workshopsessions
+  verbs:
+  - get
+  - list
+  - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

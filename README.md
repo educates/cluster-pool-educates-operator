@@ -89,7 +89,12 @@ make lint                  # golangci-lint
 `make test` regenerates, formats and vets the code, downloads the API
 server and etcd binaries for envtest into `bin/` the first time, and
 runs the suite with Ginkgo. envtest runs a real API server, with the
-chart's CRDs installed, but no kubelet and no garbage collector.
+chart's CRDs installed, but no kubelet and no garbage collector. It also
+serves Educates' WorkshopEnvironment and WorkshopSession CRDs, which the
+operator reads to admit a claim, vendored in
+`internal/controller/testdata/crds/educates/` from the Educates commit
+the Makefile's `EDUCATES_REF` names; `make vendor-educates-crds`
+refreshes them.
 
 `make run` runs the operator against the current kubeconfig's context,
 without leader election, with its cluster pods in `cluster-pool-pods`,
@@ -115,7 +120,11 @@ generated Role in the cluster pods' namespace, which lets it manage the
 cluster pods, their Services, NetworkPolicies and Secrets there alone.
 The ClusterRole also lets it read and create Secrets in any namespace,
 since it writes each claim's Secret in the claim's workshop namespace,
-which is not known in advance.
+which is not known in advance, and read namespaces and Educates'
+WorkshopEnvironments and WorkshopSessions, which it checks a claim
+against before it binds it. The operator needs Educates 4, and with it
+those two CRDs, installed first: without them it logs that a CRD should
+be installed, and exits after two minutes.
 
 The chart also creates the cluster pods' namespace, `cluster-pool-pods`
 unless `clusterPods.namespace` names another, labelled
@@ -149,6 +158,8 @@ kubectl get namespace cluster-pool-pods --show-labels
 | `image.pullPolicy` | `Always` for `latest`, `IfNotPresent` otherwise | The operator image's pull policy |
 | `imagePullSecrets` | `[]` | Secrets for pulling the operator image |
 | `clusterPods.namespace` | `cluster-pool-pods` | The cluster pods' namespace, which the chart creates |
+| `clusterPods.sweepInterval` | `1m` | How often the operator deletes each claimed cluster pod whose cluster claim is gone |
+| `clusterClaims.releaseTimeout` | `2m` | How long a cluster claim being deleted waits, at most, for its release to delete its cluster pod |
 | `resources`, `nodeSelector`, `tolerations`, `affinity` | empty | The operator pod's resources and scheduling |
 
 ### Uninstall
@@ -161,3 +172,14 @@ kubectl delete namespace cluster-pool-system
 Uninstalling deletes the cluster pods' namespace, and with it every
 cluster pod in it. Helm leaves the release's namespace, which the second
 command deletes.
+
+Each cluster claim carries the operator's finalizer
+`clusterpool.operators.educates.dev/release`, which only the operator
+removes, so uninstall it once no session holds a claim. A claim deleted
+after the operator is gone waits for good, until its finalizer is
+removed by hand:
+
+```sh
+kubectl patch clusterclaim lab-kagent-w01-x7k2 --namespace lab-kagent-w01 \
+  --type json --patch '[{"op": "remove", "path": "/metadata/finalizers"}]'
+```

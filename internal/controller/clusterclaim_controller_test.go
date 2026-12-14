@@ -286,9 +286,14 @@ var _ = Describe("ClusterClaim", func() {
 			Expect(eventuallyBoundClusterPod(ready).Name).To(Equal(pods[0].Name))
 			secret := eventuallyClaimSecret(ready)
 
+			// The second claim binds a starting pod: the pool's other first
+			// pod, or the replacement the first binding started, whichever
+			// is nearer to ready. Both may be created in the same second,
+			// the resolution of a creation time.
 			starting := newClaim("lab-kagent-w01-s015", pool.Name)
 			Expect(k8sClient.Create(ctx, starting)).To(Succeed())
-			Expect(eventuallyBoundClusterPod(starting).Name).To(Equal(pods[1].Name))
+			startingPod := eventuallyBoundClusterPod(starting)
+			Expect(startingPod.Name).NotTo(Equal(pods[0].Name))
 			eventuallyClusterPods(pool, 3)
 
 			// The operator stops, and the claims' statuses are lost with it:
@@ -308,11 +313,11 @@ var _ = Describe("ClusterClaim", func() {
 				g.Expect(status.SecretName).To(Equal(secret.Name))
 				status = getClaim(g, starting).Status
 				g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimBound))
-				g.Expect(status.ClusterPod).To(Equal(pods[1].Name))
+				g.Expect(status.ClusterPod).To(Equal(startingPod.Name))
 			}, pollTimeout, pollInterval).Should(Succeed())
 			Consistently(func(g Gomega) {
 				g.Expect(boundClusterPods(ready)).To(ConsistOf(HaveField("Name", pods[0].Name)))
-				g.Expect(boundClusterPods(starting)).To(ConsistOf(HaveField("Name", pods[1].Name)))
+				g.Expect(boundClusterPods(starting)).To(ConsistOf(HaveField("Name", startingPod.Name)))
 				same := &corev1.Secret{}
 				g.Expect(k8sClient.Get(ctx, clientKey(secret), same)).To(Succeed())
 				g.Expect(same.UID).To(Equal(secret.UID))
@@ -322,7 +327,7 @@ var _ = Describe("ClusterClaim", func() {
 			consistentlyClusterPods(pool, 3)
 
 			// The claim still starting gets its Secret once its pod is ready.
-			markReady(&pods[1])
+			markReady(startingPod)
 			eventuallyClaimSecret(starting)
 		})
 	})
@@ -407,10 +412,9 @@ var _ = Describe("ClusterClaim", func() {
 			}, 2*time.Second, pollInterval).Should(BeEmpty())
 			consistentlyClusterPods(pool, 1)
 
-			// The first claim goes, and its cluster pod with it, as a
-			// session's end releases them.
+			// The first claim goes, as at a session's end, and its release
+			// deletes its cluster pod.
 			Expect(k8sClient.Delete(ctx, first)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, taken)).To(Succeed())
 
 			pod := eventuallyBoundClusterPod(waiting)
 			Expect(pod.Name).NotTo(Equal(taken.Name))
@@ -435,7 +439,7 @@ var _ = Describe("ClusterClaim", func() {
 			Eventually(func(g Gomega) {
 				status := getClaim(g, claim).Status
 				g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimPending))
-				g.Expect(meta.FindStatusCondition(status.Conditions, "Bound")).To(SatisfyAll(
+				g.Expect(meta.FindStatusCondition(status.Conditions, "Authorized")).To(SatisfyAll(
 					HaveField("Status", metav1.ConditionFalse),
 					HaveField("Reason", "PoolNotFound"),
 				))
@@ -486,12 +490,15 @@ func claimEvents(claim *clusterpoolv1alpha1.ClusterClaim) []claimEvent {
 // claim is made.
 const workshopNamespace = "lab-kagent-w01"
 
-// newClaim returns a claim on a pool, in the workshop namespace.
+// newClaim returns a claim on a pool, in the workshop namespace, as a live
+// session makes it: it makes the session's WorkshopSession, of the workshop
+// namespace's WorkshopEnvironment, which Educates makes before a session's
+// objects.
 func newClaim(name, pool string) *clusterpoolv1alpha1.ClusterClaim {
-	return &clusterpoolv1alpha1.ClusterClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: workshopNamespace},
-		Spec:       clusterpoolv1alpha1.ClusterClaimSpec{Pool: pool},
-	}
+	GinkgoHelper()
+
+	ensureLiveSession(workshopNamespace, name)
+	return claimIn(workshopNamespace, name, pool)
 }
 
 // getClaim re-reads a claim.

@@ -93,6 +93,23 @@ session object named after the session, in its workshop namespace. A
 ClusterClaim resource is one.
 _Avoid_: cluster request, reservation
 
+**Live session**:
+A session whose WorkshopSession exists and is not being deleted, of a
+workshop environment that exists and is not being deleted. Only a live
+session's cluster claim, named after its WorkshopSession in its workshop
+namespace, binds a cluster pod.
+
+**Claim authorization**:
+What a cluster pool admits of the live sessions' cluster claims: those
+from the workshop namespaces its namespace selector matches, that present
+its shared secret. A pool with none admits every workshop namespace.
+
+**Shared secret**:
+A value a cluster pool's claim authorization may ask for, which a cluster
+claim must present to be admitted, so a Workshop must be written to use
+the pool. Kept in clear: it is not a credential.
+_Avoid_: password, token
+
 **Claim's Secret**:
 The Secret `<claim name>-cluster` that the operator writes in a cluster
 claim's namespace once its cluster pod is ready, owned by the claim. It
@@ -111,6 +128,13 @@ the claim goes. A cluster pod is bound once in its life, and a claim to
 one cluster pod at a time.
 _Avoid_: allocation, which Educates uses for handing a session to a
 Learner; assignment
+
+**Release**:
+What ends a binding: when a cluster claim goes, the operator deletes its
+cluster pod, and with it everything made for the pod, before it lets the
+claim go. The sweep deletes a claimed cluster pod whose claim went
+without its release.
+_Avoid_: cleanup. Not a Helm release, an installation of a chart
 
 **Cluster pod image contract**:
 What the operator gives a cluster pod image, and what the image must do

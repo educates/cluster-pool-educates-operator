@@ -33,10 +33,34 @@ type ClusterPoolSpec struct {
 	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="startupTimeout must be positive"
 	// +optional
 	StartupTimeout *metav1.Duration `json:"startupTimeout,omitempty"`
+
+	// ClaimAuthorization says which claims the pool admits, beyond being a
+	// live session's, which every claim must be. With none, the pool
+	// admits a live session's claim from any workshop namespace.
+	// +optional
+	ClaimAuthorization *ClusterPoolClaimAuthorization `json:"claimAuthorization,omitempty"`
 }
 
 // DefaultStartupTimeout is the startup timeout of a pool that sets none.
 const DefaultStartupTimeout = 10 * time.Minute
+
+// ClusterPoolClaimAuthorization says which claims a pool admits: those from
+// the workshop namespaces it selects that present its shared secret.
+type ClusterPoolClaimAuthorization struct {
+	// NamespaceSelector selects, by label, the workshop namespaces whose
+	// claims the pool admits. Educates labels a workshop namespace with the
+	// names of its workshop, training portal and workshop environment, as
+	// training.educates.dev/workshop.name. Absent, the pool admits every
+	// workshop namespace.
+	// +optional
+	NamespaceSelector *metav1.LabelSelector `json:"namespaceSelector,omitempty"`
+
+	// SharedSecret, when set, is what a claim must present as its own
+	// claimAuthorization.sharedSecret for the pool to admit it, so a
+	// Workshop must be written to use the pool.
+	// +optional
+	SharedSecret string `json:"sharedSecret,omitempty"`
+}
 
 // ClusterPodTemplate is what a pool's cluster pods run. What a kind of
 // cluster installs is the image's business: the pool names no installation
