@@ -1,0 +1,24 @@
+image:
+  # -- The operator image's repository, without a tag. Images are built
+  # locally, with `make docker-build docker-push`, and pushed to the local
+  # cluster's registry.
+  repository: localhost:5001/cluster-pool/operator
+  # -- The operator image's tag.
+  tag: latest
+  # -- The pull policy. Empty derives it: Always for the tag latest,
+  # IfNotPresent for any other.
+  pullPolicy: ""
+
+imagePullSecrets: []
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+clusterPods:
+  # -- The namespace the cluster pods run in. The chart creates it, labelled
+  # `pod-security.kubernetes.io/enforce: privileged`, since every cluster pod
+  # is privileged. It must differ from the release's namespace, so the
+  # privileged surface stays apart from the operator.
+  namespace: cluster-pool-pods
