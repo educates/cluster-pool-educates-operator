@@ -55,9 +55,10 @@ func SetupWithManager(mgr ctrl.Manager, options Options) error {
 		return fmt.Errorf("set up the cluster pool controller: %w", err)
 	}
 	if err := (&ClusterClaimReconciler{
-		Client:   mgr.GetClient(),
-		Recorder: recorder,
-		pods:     pods,
+		Client:    mgr.GetClient(),
+		APIReader: mgr.GetAPIReader(),
+		Recorder:  recorder,
+		pods:      pods,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the cluster claim controller: %w", err)
 	}

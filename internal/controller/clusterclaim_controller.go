@@ -25,15 +25,25 @@ import (
 // claimPoolField indexes the claims by the pool they name.
 const claimPoolField = "spec.pool"
 
-// The action of the events on a claim about its binding.
-const actionBind = "Bind"
+// The action of the events on a claim about its binding, and the reason of
+// the one on its becoming ready, whose action is actionReady.
+const (
+	actionBind  = "Bind"
+	reasonReady = "Ready"
+)
 
 // claimWorkers is how many claims are reconciled at once.
 const claimWorkers = 4
 
-// ClusterClaimReconciler binds each claim to a cluster pod of its pool.
+// ClusterClaimReconciler binds each claim to a cluster pod of its pool, and
+// once that pod is ready writes the claim's Secret.
 type ClusterClaimReconciler struct {
 	client.Client
+
+	// APIReader reads the claims' Secrets from the API server: the operator
+	// caches Secrets only in the cluster pods' namespace, and a claim's is
+	// in the claim's.
+	APIReader client.Reader
 
 	// Recorder records events on the claims.
 	Recorder events.EventRecorder
@@ -44,6 +54,11 @@ type ClusterClaimReconciler struct {
 
 // +kubebuilder:rbac:groups=clusterpool.operators.educates.dev,resources=clusterclaims,verbs=get;list;watch
 // +kubebuilder:rbac:groups=clusterpool.operators.educates.dev,resources=clusterclaims/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=clusterpool.operators.educates.dev,resources=clusterclaims/finalizers,verbs=update
+
+// A claim's Secret is in the claim's namespace, a workshop namespace not
+// known in advance, so the grant on Secrets is cluster-wide.
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create
 
 func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	claim := &clusterpoolv1alpha1.ClusterClaim{}
@@ -70,13 +85,17 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{}, err
 		}
 	}
+	var written bool
 	if pod != nil {
 		if err := r.pods.ensureNetworkPolicy(ctx, pod); err != nil {
 			return ctrl.Result{}, err
 		}
+		if written, err = r.ensureSecret(ctx, claim, pod); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
-	return ctrl.Result{}, r.updateStatus(ctx, claim, pod, unbound)
+	return ctrl.Result{}, r.updateStatus(ctx, claim, pod, unbound, written)
 }
 
 // bind binds a claim to the unclaimed cluster pod of its pool nearest to
@@ -119,6 +138,36 @@ func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1a
 		pool.Name, pool.Spec.Maximum)), nil
 }
 
+// ensureSecret writes a claim's Secret once its cluster pod is ready, never
+// before, and reports whether it is written. The claimant's certificates are
+// minted once: a claim whose Secret exists keeps it.
+func (r *ClusterClaimReconciler) ensureSecret(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim, pod *corev1.Pod) (bool, error) {
+	existing := &corev1.Secret{}
+	err := r.APIReader.Get(ctx, types.NamespacedName{Namespace: claim.Namespace, Name: claimSecretName(claim)}, existing)
+	if err == nil {
+		if !metav1.IsControlledBy(existing, claim) {
+			return false, fmt.Errorf("the Secret %s exists and is not the claim's", existing.Name)
+		}
+		return true, nil
+	}
+	if !apierrors.IsNotFound(err) || !isReady(pod) {
+		return false, client.IgnoreNotFound(err)
+	}
+
+	cas, err := r.pods.cas(ctx, pod)
+	if err != nil {
+		return false, err
+	}
+	secret, err := claimSecret(claim, pod, cas)
+	if err != nil {
+		return false, err
+	}
+	if err := r.Create(ctx, secret); err != nil {
+		return false, fmt.Errorf("create the Secret %s: %w", secret.Name, err)
+	}
+	return true, nil
+}
+
 // lostRace reports whether binding a pod failed because the pod changed,
 // or went, since it was read.
 func lostRace(err error) bool {
@@ -150,29 +199,44 @@ func nearerToReady(pod, other *corev1.Pod) bool {
 }
 
 // updateStatus mirrors a claim's binding in its status: the cluster pod
-// bound to it, or the Bound condition saying why none is. It records an
-// event when the binding changes.
-func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim, pod *corev1.Pod, unbound *metav1.Condition) error {
+// bound to it, or the Bound condition saying why none is, and whether its
+// Secret is written. It records an event when the binding changes and when
+// the claim becomes ready.
+func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim,
+	pod *corev1.Pod, unbound *metav1.Condition, written bool) error {
 	original := claim.DeepCopy()
 
 	status := &claim.Status
 	status.ObservedGeneration = claim.Generation
+	status.Phase, status.ClusterPod, status.SecretName = clusterpoolv1alpha1.ClusterClaimPending, "", ""
 	bound := unbound
+	ready := metav1.Condition{
+		Type:    clusterpoolv1alpha1.ConditionReady,
+		Status:  metav1.ConditionFalse,
+		Reason:  clusterpoolv1alpha1.ReasonNotBound,
+		Message: "The claim is bound to no cluster pod yet.",
+	}
 	if pod != nil {
-		status.Phase = clusterpoolv1alpha1.ClusterClaimBound
-		status.ClusterPod = pod.Name
+		status.Phase, status.ClusterPod = clusterpoolv1alpha1.ClusterClaimBound, pod.Name
 		bound = &metav1.Condition{
 			Type:    clusterpoolv1alpha1.ConditionBound,
 			Status:  metav1.ConditionTrue,
 			Reason:  clusterpoolv1alpha1.ReasonBound,
 			Message: fmt.Sprintf("Bound to cluster pod %s.", pod.Name),
 		}
-	} else {
-		status.Phase = clusterpoolv1alpha1.ClusterClaimPending
-		status.ClusterPod = ""
+		ready.Reason = clusterpoolv1alpha1.ReasonStarting
+		ready.Message = fmt.Sprintf("Cluster pod %s is starting.", pod.Name)
 	}
-	bound.ObservedGeneration = claim.Generation
+	if written {
+		status.Phase, status.SecretName = clusterpoolv1alpha1.ClusterClaimReady, claimSecretName(claim)
+		ready.Status = metav1.ConditionTrue
+		ready.Reason = clusterpoolv1alpha1.ReasonSecretWritten
+		ready.Message = fmt.Sprintf("Cluster pod %s is ready, and the Secret %s holds what the claimant needs to use it.",
+			pod.Name, status.SecretName)
+	}
+	bound.ObservedGeneration, ready.ObservedGeneration = claim.Generation, claim.Generation
 	meta.SetStatusCondition(&status.Conditions, *bound)
+	meta.SetStatusCondition(&status.Conditions, ready)
 
 	if equality.Semantic.DeepEqual(original.Status, claim.Status) {
 		return nil
@@ -183,6 +247,10 @@ func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *cluste
 
 	if previous := meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ConditionBound); previous == nil || previous.Reason != bound.Reason {
 		r.recordBinding(claim, pod, bound)
+	}
+	if written && !meta.IsStatusConditionTrue(original.Status.Conditions, clusterpoolv1alpha1.ConditionReady) {
+		r.Recorder.Eventf(claim, pod, corev1.EventTypeNormal, reasonReady, actionReady,
+			"Cluster pod %s is ready, and the Secret %s holds what the claimant needs to use it.", pod.Name, status.SecretName)
 	}
 	return nil
 }

@@ -1,6 +1,9 @@
 package controller
 
 import (
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"slices"
 	"sync"
 	"time"
@@ -11,10 +14,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -141,6 +147,93 @@ var _ = Describe("ClusterClaim", func() {
 		})
 	})
 
+	Describe("its Secret", func() {
+		It("is written only once the bound pod is ready, owned by the claim, with a kubeconfig and Docker client certificates for that pod alone", func() {
+			pool := newPool("secret", 1, 1)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			eventuallyClusterPods(pool, 1)
+
+			claim := newClaim("lab-kagent-w01-s011", pool.Name)
+			Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+			pod := eventuallyBoundClusterPod(claim)
+
+			// No Secret while the pod starts: the session's pod mounts it,
+			// so it waits until the cluster is ready.
+			Eventually(func(g Gomega) {
+				status := getClaim(g, claim).Status
+				g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimBound))
+				g.Expect(meta.FindStatusCondition(status.Conditions, "Ready")).To(SatisfyAll(
+					HaveField("Status", metav1.ConditionFalse),
+					HaveField("Reason", "Starting"),
+				))
+			}, pollTimeout, pollInterval).Should(Succeed())
+			Consistently(func() error {
+				return k8sClient.Get(ctx, claimSecretKey(claim), &corev1.Secret{})
+			}, 2*time.Second, pollInterval).Should(Satisfy(apierrors.IsNotFound))
+
+			markReady(pod)
+
+			secret := eventuallyClaimSecret(claim)
+			Expect(isControlledBy(secret, claim.UID)).To(BeTrue(), "the Secret is owned by the claim")
+			Expect(metav1.GetControllerOf(secret).Kind).To(Equal("ClusterClaim"))
+			Expect(secret.Data).To(HaveLen(5))
+
+			dns := pod.Name + ".cluster-pool-pods.svc.cluster.local"
+			podSecret := eventuallyMountedSecret(pod)
+			kindCA := parseCertificate(podSecret.Data["kind-ca.crt"])
+			dockerCA := parseCertificate(podSecret.Data["docker-ca.pem"])
+
+			// The kubeconfig reaches the kind cluster's API server through
+			// the pod's Service, trusts the kind cluster's CA alone, and
+			// signs in with a cluster-admin certificate that CA signed.
+			kubeconfig, err := clientcmd.Load(secret.Data["kubeconfig"])
+			Expect(err).NotTo(HaveOccurred())
+			rest, err := clientcmd.NewDefaultClientConfig(*kubeconfig, nil).ClientConfig()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(rest.Host).To(Equal("https://" + dns + ":6443"))
+			Expect(parseCertificate(rest.CAData).Equal(kindCA)).To(BeTrue(), "the kubeconfig trusts the pod's kind cluster CA")
+			admin := verifiedClientCertificate(rest.CertData, rest.KeyData, kindCA)
+			Expect(admin.Subject.Organization).To(ContainElement("kubeadm:cluster-admins"))
+
+			// Docker's client certificate, its key and the CA that signed
+			// Docker's server certificate, and where Docker listens.
+			Expect(parseCertificate(secret.Data["ca.pem"]).Equal(dockerCA)).To(BeTrue(), "ca.pem is the pod's Docker CA")
+			docker := verifiedClientCertificate(secret.Data["cert.pem"], secret.Data["key.pem"], dockerCA)
+			Expect(string(secret.Data["DOCKER_HOST"])).To(Equal("tcp://" + dns + ":2376"))
+
+			// The client certificates and their keys are in this Secret
+			// alone.
+			all := &corev1.SecretList{}
+			Expect(k8sClient.List(ctx, all)).To(Succeed())
+			for _, other := range all.Items {
+				if other.UID == secret.UID {
+					continue
+				}
+				for key, value := range other.Data {
+					for _, cert := range certificatesIn(value) {
+						Expect(cert.Equal(admin) || cert.Equal(docker)).To(BeFalse(),
+							"%s/%s %s holds a client certificate of the claim", other.Namespace, other.Name, key)
+					}
+					Expect(bytes.Contains(value, rest.KeyData)).To(BeFalse(),
+						"%s/%s %s holds the admin key", other.Namespace, other.Name, key)
+					Expect(bytes.Contains(value, secret.Data["key.pem"])).To(BeFalse(),
+						"%s/%s %s holds the Docker client key", other.Namespace, other.Name, key)
+				}
+			}
+
+			Eventually(func(g Gomega) {
+				status := getClaim(g, claim).Status
+				g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimReady))
+				g.Expect(status.SecretName).To(Equal("lab-kagent-w01-s011-cluster"))
+				g.Expect(meta.IsStatusConditionTrue(status.Conditions, "Ready")).To(BeTrue())
+			}, pollTimeout, pollInterval).Should(Succeed())
+			Eventually(func() []claimEvent {
+				return claimEvents(claim)
+			}, pollTimeout, pollInterval).Should(ContainElement(
+				claimEvent{Type: corev1.EventTypeNormal, Reason: "Ready", ClusterPod: pod.Name}))
+		})
+	})
+
 	Describe("racing", func() {
 		It("binds one of two claims racing for the one unclaimed pod of a pool at its maximum, and leaves the other waiting with PoolFull", func() {
 			pool := newPool("raced", 1, 1)
@@ -177,10 +270,14 @@ var _ = Describe("ClusterClaim", func() {
 				g.Expect(loser).NotTo(BeNil(), "a claim waits with PoolFull")
 			}, pollTimeout, pollInterval).Should(Succeed())
 
+			// The pod is ready, so the winner gets its Secret, and the loser,
+			// which never held the pod, none.
+			eventuallyClaimSecret(winner)
 			Consistently(func(g Gomega) {
 				g.Expect(boundClusterPods(winner)).To(ConsistOf(HaveField("Name", only.Name)))
 				g.Expect(boundClusterPods(loser)).To(BeEmpty())
 				g.Expect(getClaim(g, loser).Status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimPending))
+				g.Expect(k8sClient.Get(ctx, claimSecretKey(loser), &corev1.Secret{})).To(Satisfy(apierrors.IsNotFound))
 			}, 2*time.Second, pollInterval).Should(Succeed())
 			consistentlyClusterPods(pool, 1)
 		})
@@ -410,4 +507,41 @@ func selectorMatches(selector *metav1.LabelSelector, set labels.Set) bool {
 	parsed, err := metav1.LabelSelectorAsSelector(selector)
 	Expect(err).NotTo(HaveOccurred())
 	return parsed.Matches(set)
+}
+
+// claimSecretKey is the key of a claim's Secret, which takes the claim's
+// name.
+func claimSecretKey(claim *clusterpoolv1alpha1.ClusterClaim) types.NamespacedName {
+	return types.NamespacedName{Namespace: claim.Namespace, Name: claim.Name + "-cluster"}
+}
+
+// eventuallyClaimSecret waits until a claim's Secret exists, and returns
+// it.
+func eventuallyClaimSecret(claim *clusterpoolv1alpha1.ClusterClaim) *corev1.Secret {
+	GinkgoHelper()
+
+	secret := &corev1.Secret{}
+	Eventually(func() error {
+		return k8sClient.Get(ctx, claimSecretKey(claim), secret)
+	}, pollTimeout, pollInterval).Should(Succeed())
+	return secret
+}
+
+// verifiedClientCertificate checks that a PEM certificate and key are a
+// pair, and that the certificate is for a client and signed by a CA, and
+// returns the certificate.
+func verifiedClientCertificate(certPEM, keyPEM []byte, ca *x509.Certificate) *x509.Certificate {
+	GinkgoHelper()
+
+	_, err := tls.X509KeyPair(certPEM, keyPEM)
+	Expect(err).NotTo(HaveOccurred(), "the key is the certificate's")
+	cert := parseCertificate(certPEM)
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	_, err = cert.Verify(x509.VerifyOptions{
+		Roots:     roots,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	})
+	Expect(err).NotTo(HaveOccurred(), "the certificate is a client's, signed by the CA")
+	return cert
 }

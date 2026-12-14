@@ -5,6 +5,13 @@ metadata:
   name: cluster-pool-educates-operator-manager
 rules:
 - apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - get
+- apiGroups:
   - clusterpool.operators.educates.dev
   resources:
   - clusterclaims
@@ -16,17 +23,18 @@ rules:
 - apiGroups:
   - clusterpool.operators.educates.dev
   resources:
+  - clusterclaims/finalizers
+  - clusterpools/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - clusterpool.operators.educates.dev
+  resources:
   - clusterclaims/status
   - clusterpools/status
   verbs:
   - get
   - patch
-  - update
-- apiGroups:
-  - clusterpool.operators.educates.dev
-  resources:
-  - clusterpools/finalizers
-  verbs:
   - update
 - apiGroups:
   - events.k8s.io

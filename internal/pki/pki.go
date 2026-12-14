@@ -1,6 +1,6 @@
 // Package pki mints the certificate authorities and certificates the
-// operator gives cluster pods. Keys are RSA 2048, which Docker and kubeadm
-// both take, PEM-encoded as PKCS #8.
+// operator gives cluster pods and their claimants. Keys are RSA 2048, which
+// Docker and kubeadm both take, PEM-encoded as PKCS #8.
 package pki
 
 import (
@@ -72,6 +72,24 @@ func (ca *KeyPair) SignServer(dnsNames []string, ipAddresses []net.IP) (*KeyPair
 	template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 	template.DNSNames = dnsNames
 	template.IPAddresses = ipAddresses
+	return sign(template, key, ca.Certificate, ca.Key)
+}
+
+// SignClient signs a client certificate for a common name and the given
+// organizations, which Kubernetes takes as a user and their groups.
+func (ca *KeyPair) SignClient(commonName string, organizations []string) (*KeyPair, error) {
+	key, err := rsa.GenerateKey(rand.Reader, keyBits)
+	if err != nil {
+		return nil, fmt.Errorf("generate a client key: %w", err)
+	}
+	template, err := certificateTemplate(commonName, leafValidity)
+	if err != nil {
+		return nil, err
+	}
+	template.Subject.Organization = organizations
+	template.BasicConstraintsValid = true
+	template.KeyUsage = x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment
+	template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	return sign(template, key, ca.Certificate, ca.Key)
 }
 
