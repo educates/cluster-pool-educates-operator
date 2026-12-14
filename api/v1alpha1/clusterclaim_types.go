@@ -1,0 +1,117 @@
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+// ClusterClaimSpec names the cluster pool a claim takes its cluster pod
+// from.
+type ClusterClaimSpec struct {
+	// Pool names the ClusterPool the claim takes a cluster pod from, and so
+	// the kind of cluster its claimant gets. It cannot be changed once set.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="pool cannot be changed"
+	Pool string `json:"pool"`
+}
+
+// ClusterClaimPhase is where a claim is in its life.
+// +kubebuilder:validation:Enum=Pending;Bound;Ready;Failed
+type ClusterClaimPhase string
+
+const (
+	// ClusterClaimPending: the claim is bound to no cluster pod yet.
+	ClusterClaimPending ClusterClaimPhase = "Pending"
+	// ClusterClaimBound: the claim is bound to a cluster pod that is not
+	// ready yet.
+	ClusterClaimBound ClusterClaimPhase = "Bound"
+	// ClusterClaimReady: the claim's cluster pod is ready, and the claim's
+	// Secret holds what its claimant needs to use it.
+	ClusterClaimReady ClusterClaimPhase = "Ready"
+	// ClusterClaimFailed: the claim's cluster pod failed after the claim was
+	// ready, and nothing can repair it short of a new session.
+	ClusterClaimFailed ClusterClaimPhase = "Failed"
+)
+
+// ClusterClaimStatus mirrors the claim's binding, which the cluster pod's
+// labels record.
+type ClusterClaimStatus struct {
+	// Phase is where the claim is in its life.
+	// +optional
+	Phase ClusterClaimPhase `json:"phase,omitempty"`
+
+	// ClusterPod names the cluster pod the claim is bound to, in the cluster
+	// pods' namespace.
+	// +optional
+	ClusterPod string `json:"clusterPod,omitempty"`
+
+	// SecretName names the claim's Secret, in the claim's namespace, once it
+	// is written.
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
+
+	// Conditions hold the claim's Bound and Ready conditions.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// ObservedGeneration is the generation this status was computed from.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+}
+
+// ConditionBound is a claim's condition that it is bound to a cluster pod.
+const ConditionBound = "Bound"
+
+// The reasons of a claim's Bound and Ready conditions.
+const (
+	// ReasonBound: the claim is bound to a cluster pod.
+	ReasonBound = "Bound"
+	// ReasonPoolNotFound: the claim's pool does not exist.
+	ReasonPoolNotFound = "PoolNotFound"
+	// ReasonPoolFull: the claim's pool has no unclaimed cluster pod, and
+	// its maximum leaves no room for another.
+	ReasonPoolFull = "PoolFull"
+	// ReasonNotBound: the claim is bound to no cluster pod yet, so it
+	// cannot be ready.
+	ReasonNotBound = "NotBound"
+	// ReasonSecretWritten: the claim's cluster pod is ready and the claim's
+	// Secret is written.
+	ReasonSecretWritten = "SecretWritten"
+)
+
+// ClusterClaim is a session's request for a cluster pod from one cluster
+// pool. A session makes it as a session object named after the session, in
+// its workshop namespace. Its name is matched as a label value, on its
+// cluster pod and against its claimant's workshop pod, so it is at most 63
+// characters, as a session's name is.
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63",message="the name must be at most 63 characters: a claim is named after a session, whose name labels its workshop pod"
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Pool",type=string,JSONPath=`.spec.pool`
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Cluster Pod",type=string,JSONPath=`.status.clusterPod`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+type ClusterClaim struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   ClusterClaimSpec   `json:"spec"`
+	Status ClusterClaimStatus `json:"status,omitempty"`
+}
+
+// ClusterClaimList is a list of ClusterClaims.
+// +kubebuilder:object:root=true
+type ClusterClaimList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []ClusterClaim `json:"items"`
+}
+
+func init() {
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion, &ClusterClaim{}, &ClusterClaimList{})
+		return nil
+	})
+}

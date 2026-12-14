@@ -118,14 +118,16 @@ type ClusterPoolStatus struct {
 }
 
 // ConditionReady is a pool's condition that it has its warm count of warm
-// cluster pods.
+// cluster pods, and a claim's that its cluster pod is ready and its Secret
+// written.
 const ConditionReady = "Ready"
 
 // The reasons of a pool's Ready condition.
 const (
 	// ReasonWarm: every pod of the warm count is warm.
 	ReasonWarm = "Warm"
-	// ReasonStarting: pods of the warm count are still starting.
+	// ReasonStarting: pods of the warm count are still starting. On a
+	// claim's Ready condition, its cluster pod is.
 	ReasonStarting = "Starting"
 	// ReasonAtMaximum: claimed pods fill so much of the maximum that the
 	// pool cannot keep its warm count.
