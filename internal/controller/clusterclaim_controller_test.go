@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -95,6 +96,51 @@ var _ = Describe("ClusterClaim", func() {
 		})
 	})
 
+	Describe("racing", func() {
+		It("binds one of two claims racing for the one unclaimed pod of a pool at its maximum, and leaves the other waiting with PoolFull", func() {
+			pool := newPool("raced", 1, 1)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			only := eventuallyClusterPods(pool, 1)[0]
+			markReady(&only)
+
+			claims := []*clusterpoolv1alpha1.ClusterClaim{
+				newClaim("lab-kagent-w01-s007", pool.Name),
+				newClaim("lab-kagent-w01-s008", pool.Name),
+			}
+			var created sync.WaitGroup
+			for _, claim := range claims {
+				created.Go(func() {
+					defer GinkgoRecover()
+					Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+				})
+			}
+			created.Wait()
+
+			var winner, loser *clusterpoolv1alpha1.ClusterClaim
+			Eventually(func(g Gomega) {
+				winner, loser = nil, nil
+				for _, claim := range claims {
+					switch status := getClaim(g, claim).Status; {
+					case status.ClusterPod == only.Name:
+						winner = claim
+					case meta.FindStatusCondition(status.Conditions, "Bound") != nil &&
+						meta.FindStatusCondition(status.Conditions, "Bound").Reason == "PoolFull":
+						loser = claim
+					}
+				}
+				g.Expect(winner).NotTo(BeNil(), "a claim is bound to the pool's pod")
+				g.Expect(loser).NotTo(BeNil(), "a claim waits with PoolFull")
+			}, pollTimeout, pollInterval).Should(Succeed())
+
+			Consistently(func(g Gomega) {
+				g.Expect(boundClusterPods(winner)).To(ConsistOf(HaveField("Name", only.Name)))
+				g.Expect(boundClusterPods(loser)).To(BeEmpty())
+				g.Expect(getClaim(g, loser).Status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimPending))
+			}, 2*time.Second, pollInterval).Should(Succeed())
+			consistentlyClusterPods(pool, 1)
+		})
+	})
+
 	Describe("waiting", func() {
 		It("stays Pending with PoolFull while its pool is at its maximum with no unclaimed pod, and binds once a pod frees", func() {
 			pool := newPool("full", 1, 1)
@@ -145,6 +191,33 @@ var _ = Describe("ClusterClaim", func() {
 				return claimEvents(waiting)
 			}, pollTimeout, pollInterval).Should(ContainElement(
 				claimEvent{Type: corev1.EventTypeNormal, Reason: "Bound", ClusterPod: pod.Name}))
+		})
+
+		It("stays Pending with PoolNotFound while its pool does not exist, and binds once it does", func() {
+			claim := newClaim("lab-kagent-w01-s006", "late")
+			Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+
+			Eventually(func(g Gomega) {
+				status := getClaim(g, claim).Status
+				g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimPending))
+				g.Expect(meta.FindStatusCondition(status.Conditions, "Bound")).To(SatisfyAll(
+					HaveField("Status", metav1.ConditionFalse),
+					HaveField("Reason", "PoolNotFound"),
+				))
+			}, pollTimeout, pollInterval).Should(Succeed())
+			Eventually(func() []claimEvent {
+				return claimEvents(claim)
+			}, pollTimeout, pollInterval).Should(ContainElement(
+				claimEvent{Type: corev1.EventTypeWarning, Reason: "PoolNotFound"}))
+
+			pool := newPool("late", 0, 1)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+
+			pod := eventuallyBoundClusterPod(claim)
+			Expect(isControlledBy(pod, pool.UID)).To(BeTrue())
+			Eventually(func(g Gomega) {
+				g.Expect(getClaim(g, claim).Status.ClusterPod).To(Equal(pod.Name))
+			}, pollTimeout, pollInterval).Should(Succeed())
 		})
 	})
 })

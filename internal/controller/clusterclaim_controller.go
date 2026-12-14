@@ -12,8 +12,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -25,6 +27,9 @@ const claimPoolField = "spec.pool"
 
 // The action of the events on a claim about its binding.
 const actionBind = "Bind"
+
+// claimWorkers is how many claims are reconciled at once.
+const claimWorkers = 4
 
 // ClusterClaimReconciler binds each claim to a cluster pod of its pool.
 type ClusterClaimReconciler struct {
@@ -55,7 +60,13 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 	var unbound *metav1.Condition
 	if pod == nil {
-		if pod, unbound, err = r.bind(ctx, claim); err != nil {
+		// Losing a race for a pod, to another claim or to the pod's own
+		// change, leaves the claim to choose again among what is left.
+		err := retry.OnError(retry.DefaultRetry, lostRace, func() (err error) {
+			pod, unbound, err = r.bind(ctx, claim)
+			return err
+		})
+		if err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -101,6 +112,12 @@ func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1a
 	return nil, unboundCondition(clusterpoolv1alpha1.ReasonPoolFull, fmt.Sprintf(
 		"The cluster pool %s has no unclaimed cluster pod, and its maximum of %d leaves no room for another.",
 		pool.Name, pool.Spec.Maximum)), nil
+}
+
+// lostRace reports whether binding a pod failed because the pod changed,
+// or went, since it was read.
+func lostRace(err error) bool {
+	return apierrors.IsConflict(err) || apierrors.IsNotFound(err)
 }
 
 // unboundCondition returns a claim's Bound condition when it is bound to no
@@ -190,6 +207,11 @@ func (r *ClusterClaimReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&clusterpoolv1alpha1.ClusterClaim{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfClusterPod)).
 		Watches(&clusterpoolv1alpha1.ClusterPool{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfPool)).
+		// Many sessions start together when a workshop opens, and each claim
+		// mints keys once its pod is ready, so claims are reconciled side by
+		// side. Binding is safe so: a claim binds a pod only at the version
+		// it read, and pods are created under one lock.
+		WithOptions(controller.Options{MaxConcurrentReconciles: claimWorkers}).
 		Named("clusterclaim").
 		Complete(r)
 }
