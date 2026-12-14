@@ -5,8 +5,9 @@ will do: make a kagent cluster pod, bind a session to it, and measure both.
 They run B02 of the kagent labs from a copy of the Solo.io Site folder whose
 Workshops claim a cluster pod rather than run Docker of their own.
 
-They need bash 5 (Homebrew's on macOS), `kubectl` with the context
-`kind-educates`, `jq`, `yq`, `curl` and OpenSSL 3, and the image of
+They need bash 5 (Homebrew's on macOS), `kubectl` with the context of an
+Educates local cluster, `kind-educates` unless `CONTEXT` names another,
+`jq`, `yq`, `curl` and OpenSSL 3, and the image of
 [`images/kagent-cluster-pod/`](../../images/kagent-cluster-pod/README.md)
 built and pushed. Certificates and keys go into `.certs/`, measurements into
 `.results/`; Git ignores both.
@@ -36,7 +37,7 @@ cd hack/proof
 ./cluster-pod.sh wait kagent-proof-01
 
 # The Site copy, at ~/Sites/solo-io-site-cluster-pool, once:
-#   make cluster images render theme workshops site
+#   make cluster images render theme workshops site CLUSTER_CONTEXT=${CONTEXT:-kind-educates}
 # Its B02 environment is solo-io-cp-w01.
 
 # Bind the next session to the pod, then request one.
@@ -60,11 +61,14 @@ cluster pod, and delete the old one once its session is gone. Ending a
 session deletes its Secret, which its WorkshopSession owns, but not its
 cluster pod.
 
-The Site copy's portal creates an environment for each workshop it adds,
-with 13 Kyverno policies of its own. Educates fails an environment for good
+The Site copy's portal creates an environment for each workshop it adds.
+From educates/educates-training-platform#1405 on, every environment shares
+one set of Kyverno policies, and all six labs can be added at once. On an
+earlier Educates, 4.0.0-alpha.15 included, each environment brings 13
+Kyverno policies of its own, and Educates fails an environment for good
 when Kyverno doesn't configure them within 120 s, or its webhooks keep
 timing out: it happened to five labs added at once, and to C01 alone while
-Kyverno's admission controller was failing its probes. Add the labs to
-`WORKSHOPS` and the catalog one at a time. To recover a failed one, take it
-out of both and apply the portal, wait until its environment is gone, and
-add it again.
+Kyverno's admission controller was failing its probes. There, add the labs
+to `WORKSHOPS` and the catalog one at a time. To recover a failed one, take
+it out of both and apply the portal, wait until its environment is gone,
+and add it again.
