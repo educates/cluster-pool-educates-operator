@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
@@ -66,4 +67,69 @@ var _ = Describe("A ClusterClaim whose cluster pod fails", func() {
 		}),
 		Entry("when it is not ready within the startup timeout", 2*time.Second, func(*corev1.Pod) {}),
 	)
+
+	It("after the claim is Ready leaves the claim Failed, with an event, and the claim binds no other, even after a restart", func() {
+		pool := newPool("broken", 1, 2)
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		claim := newClaim("lab-kagent-w01-broken", pool.Name)
+		Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+		failed := eventuallyBoundClusterPod(claim)
+		markReady(failed)
+		eventuallyClaimSecret(claim)
+		Eventually(func(g Gomega) {
+			g.Expect(getClaim(g, claim).Status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimReady))
+		}, pollTimeout, pollInterval).Should(Succeed())
+
+		markExited(failed, 137, "")
+
+		eventuallyFailed(claim, "ClusterPodFailed", failed.Name)
+		Eventually(func() []claimEvent {
+			return claimEvents(claim)
+		}, pollTimeout, pollInterval).Should(ContainElement(
+			claimEvent{Type: corev1.EventTypeWarning, Reason: "ClusterPodFailed", ClusterPod: failed.Name}))
+
+		// The failed pod went, freeing its place: the pool keeps its warm
+		// pod, and the claim takes none of them.
+		Eventually(func(g Gomega) {
+			pods := clusterPodsOf(pool)
+			g.Expect(podNames(pods)).NotTo(ContainElement(failed.Name))
+			g.Expect(unclaimedOf(pods)).To(HaveLen(len(pods)))
+		}, pollTimeout, pollInterval).Should(Succeed())
+		markReady(&clusterPodsOf(pool)[0])
+		Consistently(func(g Gomega) {
+			g.Expect(boundClusterPods(claim)).To(BeEmpty())
+			g.Expect(getClaim(g, claim).Status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimFailed))
+		}, 2*time.Second, pollInterval).Should(Succeed())
+
+		// The operator restarts, and the claim's status is lost with it.
+		stopManager()
+		live := getClaim(Default, claim)
+		live.Status = clusterpoolv1alpha1.ClusterClaimStatus{}
+		Expect(k8sClient.Status().Update(ctx, live)).To(Succeed())
+		stopManager = startManager()
+
+		eventuallyFailed(claim, "ClusterPodFailed", failed.Name)
+		Consistently(func() []corev1.Pod {
+			return boundClusterPods(claim)
+		}, 2*time.Second, pollInterval).Should(BeEmpty())
+	})
 })
+
+// eventuallyFailed waits until a claim is Failed for a reason, naming the
+// cluster pod it lost, its Bound and Ready conditions false for that
+// reason.
+func eventuallyFailed(claim *clusterpoolv1alpha1.ClusterClaim, reason, clusterPod string) {
+	GinkgoHelper()
+
+	Eventually(func(g Gomega) {
+		status := getClaim(g, claim).Status
+		g.Expect(status.Phase).To(Equal(clusterpoolv1alpha1.ClusterClaimFailed))
+		g.Expect(status.ClusterPod).To(Equal(clusterPod))
+		for _, conditionType := range []string{"Bound", "Ready"} {
+			g.Expect(meta.FindStatusCondition(status.Conditions, conditionType)).To(SatisfyAll(
+				HaveField("Status", metav1.ConditionFalse),
+				HaveField("Reason", reason),
+			), conditionType)
+		}
+	}, pollTimeout, pollInterval).Should(Succeed())
+}

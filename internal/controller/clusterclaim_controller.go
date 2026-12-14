@@ -68,16 +68,25 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if !claim.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, nil
 	}
+	// A Failed claim stays so: it binds no other cluster pod.
+	if claim.Status.Phase == clusterpoolv1alpha1.ClusterClaimFailed {
+		return ctrl.Result{}, nil
+	}
 
 	// The cluster pod bound to the claim, binding one when none is. Losing a
 	// race for a pod, to another claim or to the pod's own change, leaves
 	// the claim to choose again among what is left. Each attempt first reads
 	// the claim's binding from the pods, so one that bound a pod before it
-	// failed is never followed by a second binding.
+	// failed is never followed by a second binding. A claim that lost the
+	// cluster pod it had is Failed instead, when it may not bind another.
 	var pod *corev1.Pod
 	var unbound *metav1.Condition
+	var failure *claimFailure
 	err := retry.OnError(retry.DefaultRetry, lostRace, func() (err error) {
 		if pod, err = r.pods.boundTo(ctx, claim); pod != nil || err != nil {
+			return err
+		}
+		if failure, err = r.lostClusterPod(ctx, claim); failure != nil || err != nil {
 			return err
 		}
 		pod, unbound, err = r.bind(ctx, claim)
@@ -85,6 +94,9 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	})
 	if err != nil {
 		return ctrl.Result{}, err
+	}
+	if failure != nil {
+		return ctrl.Result{}, r.fail(ctx, claim, failure)
 	}
 
 	var written bool

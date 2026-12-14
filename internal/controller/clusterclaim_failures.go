@@ -1,11 +1,92 @@
 package controller
 
 import (
+	"context"
+	"fmt"
+
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
 )
+
+// actionFail is the action of the event on a claim that becomes Failed.
+const actionFail = "Fail"
+
+// claimFailure is why a claim is Failed: the cluster pod it lost, and how.
+type claimFailure struct {
+	reason, message string
+	clusterPod      string
+	// secretName names the claim's Secret, which it keeps, or is empty
+	// when the claim has none.
+	secretName string
+}
+
+// lostClusterPod reports why a claim bound to no cluster pod is Failed, or
+// returns nil when the claim may bind one: it never had one, or the one it
+// had went before the claim was ready. A claim whose Secret is written had
+// a ready cluster pod, and its claimant may already hold the Secret's
+// credentials, which are for that pod alone.
+func (r *ClusterClaimReconciler) lostClusterPod(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) (*claimFailure, error) {
+	secret, err := r.claimSecretOf(ctx, claim)
+	if err != nil || secret == nil {
+		return nil, err
+	}
+	lost := secret.Labels[clusterpoolv1alpha1.LabelClusterPod]
+	return &claimFailure{
+		reason: clusterpoolv1alpha1.ReasonClusterPodFailed,
+		message: fmt.Sprintf("Cluster pod %s failed after the claim was ready. The claim binds no other: "+
+			"its claimant holds credentials for that pod alone, so only a new session repairs it.", lost),
+		clusterPod: lost,
+		secretName: secret.Name,
+	}, nil
+}
+
+// claimSecretOf returns a claim's Secret, or nil when it has none.
+func (r *ClusterClaimReconciler) claimSecretOf(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim) (*corev1.Secret, error) {
+	secret := &corev1.Secret{}
+	err := r.APIReader.Get(ctx, types.NamespacedName{Namespace: claim.Namespace, Name: claimSecretName(claim)}, secret)
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("read the Secret %s: %w", claimSecretName(claim), err)
+	case !metav1.IsControlledBy(secret, claim):
+		return nil, nil
+	}
+	return secret, nil
+}
+
+// fail makes a claim Failed, for good, with an event: its status names
+// the cluster pod it lost, and its Bound and Ready conditions say why.
+func (r *ClusterClaimReconciler) fail(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim, failure *claimFailure) error {
+	original := claim.DeepCopy()
+
+	status := &claim.Status
+	status.Phase = clusterpoolv1alpha1.ClusterClaimFailed
+	status.ClusterPod, status.SecretName = failure.clusterPod, failure.secretName
+	status.ObservedGeneration = claim.Generation
+	for _, conditionType := range []string{clusterpoolv1alpha1.ConditionBound, clusterpoolv1alpha1.ConditionReady} {
+		meta.SetStatusCondition(&status.Conditions, metav1.Condition{
+			Type:               conditionType,
+			Status:             metav1.ConditionFalse,
+			Reason:             failure.reason,
+			Message:            failure.message,
+			ObservedGeneration: claim.Generation,
+		})
+	}
+	if err := r.Status().Patch(ctx, claim, client.MergeFrom(original)); err != nil {
+		return fmt.Errorf("update the status: %w", err)
+	}
+
+	r.Recorder.Eventf(claim, clusterPodReference(failure.clusterPod, r.pods.namespace), corev1.EventTypeWarning,
+		failure.reason, actionFail, "%s", failure.message)
+	return nil
+}
 
 // recordLostClusterPod records an event on a claim whose status named a
 // cluster pod it is no longer bound to: the pod failed, or was deleted,

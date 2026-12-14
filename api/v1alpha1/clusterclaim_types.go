@@ -16,7 +16,7 @@ type ClusterClaimSpec struct {
 }
 
 // ClusterClaimPhase is where a claim is in its life.
-// +kubebuilder:validation:Enum=Pending;Bound;Ready
+// +kubebuilder:validation:Enum=Pending;Bound;Ready;Failed
 type ClusterClaimPhase string
 
 const (
@@ -28,6 +28,10 @@ const (
 	// ClusterClaimReady: the claim's cluster pod is ready, and the claim's
 	// Secret holds what its claimant needs to use it.
 	ClusterClaimReady ClusterClaimPhase = "Ready"
+	// ClusterClaimFailed: the claim's cluster pod went after the claim was
+	// ready, or with its pool. The claim binds no other: its claimant holds
+	// credentials for the pod that went, so only a new session repairs it.
+	ClusterClaimFailed ClusterClaimPhase = "Failed"
 )
 
 // ClusterClaimStatus mirrors the claim's binding, which the cluster pod's
@@ -76,8 +80,10 @@ const (
 	// ReasonSecretWritten: the claim's cluster pod is ready and the claim's
 	// Secret is written.
 	ReasonSecretWritten = "SecretWritten"
-	// ReasonClusterPodFailed: the claim's cluster pod failed before it was
-	// ready, so the claim binds another.
+	// ReasonClusterPodFailed: the claim's cluster pod failed after the claim
+	// was ready, so the claim is Failed. It is also the reason of the event
+	// on a claim whose cluster pod failed before it was ready, which binds
+	// another.
 	ReasonClusterPodFailed = "ClusterPodFailed"
 )
 
