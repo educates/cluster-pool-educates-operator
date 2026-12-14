@@ -7,8 +7,9 @@ SHELL := /usr/bin/env bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
-# The operator image. Images are built locally and pushed to the local
-# cluster's registry; none are published.
+# The operator image for local work, pushed to the local cluster's
+# registry. GitHub Actions publish the released images to GHCR, naming
+# their own (.github/workflows/release.yaml).
 IMG ?= localhost:5001/cluster-pool/operator:latest
 CONTAINER_TOOL ?= docker
 
@@ -87,6 +88,11 @@ vet: ## Run go vet.
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint.
 	"$(GOLANGCI_LINT)" run
+
+.PHONY: chart-lint
+chart-lint: ## Lint the chart and render it with its defaults.
+	helm lint --strict "$(CHART_DIR)"
+	helm template cluster-pool "$(CHART_DIR)" --namespace cluster-pool-system > /dev/null
 
 .PHONY: test
 test: manifests generate fmt vet setup-envtest ## Run the envtest suite, without the end-to-end suite.
@@ -231,6 +237,31 @@ docker-buildx: ## Build and push a multiarch operator image for TARGET_PLATFORMS
 		exit 1; \
 	}
 	$(CONTAINER_TOOL) buildx build --platform "$(TARGET_PLATFORMS)" -t $(IMG) --push .
+
+##@ CI
+
+# no-drift fails, showing the difference, when the paths $(1) differ from
+# what is committed, new files included: what make $(2) wrote must be
+# committed.
+define no-drift
+@test -z "$$(git status --porcelain -- $(1))" || { \
+	git status --short -- $(1); git diff -- $(1); \
+	echo "ERROR: make $(2) changed files. Run it and commit what it writes." >&2; exit 1; }
+endef
+
+.PHONY: ci
+ci: ## Everything CI runs, in one step so local and CI cannot drift.
+	$(MAKE) manifests
+	$(call no-drift,$(CRD_OUTPUT_DIR) $(RBAC_OUTPUT_DIR),manifests)
+	$(MAKE) generate
+	$(call no-drift,api,generate)
+	$(MAKE) fmt
+	$(call no-drift,'*.go',fmt)
+	$(MAKE) vet
+	go build ./...
+	$(MAKE) test
+	$(MAKE) lint
+	$(MAKE) chart-lint
 
 ##@ Tools
 
