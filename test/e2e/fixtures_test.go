@@ -52,12 +52,12 @@ func ensurePool() {
 	if err := k8sClient.Create(ctx, pool); err != nil {
 		Expect(apierrors.IsAlreadyExists(err)).To(BeTrue(), "create the pool %s: %v", poolName, err)
 	}
-	waitForWarmPool()
+	waitForWarmCount()
 }
 
-// waitForWarmPool waits until the pool keeps its warm count of ready,
+// waitForWarmCount waits until the pool keeps its warm count of ready,
 // unclaimed cluster pods, and has none starting or claimed.
-func waitForWarmPool() {
+func waitForWarmCount() {
 	GinkgoHelper()
 
 	Eventually(func(g Gomega) {

@@ -2,9 +2,9 @@
 
 An operator installed beside [Educates](https://educates.dev) 4 that keeps
 pools of cluster pods, each a kind cluster in its own Docker, and hands
-one to the Workshop session that claims it. The session stays small,
-with no Docker of its own, and opens onto a cluster that is already
-running and already has what its Workshop needs installed.
+one to the session that claims it. The session stays small, with no
+Docker of its own, and opens onto a cluster that is already running and
+already has what its Workshop needs installed.
 
 A Platform administrator keeps one cluster pool for each kind of
 cluster. A Workshop author adds a cluster claim to a Workshop's

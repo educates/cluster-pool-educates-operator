@@ -95,7 +95,7 @@ var _ = Describe("A claimed cluster", Ordered, func() {
 			time.Since(deleted).Round(time.Second))
 
 		By("returning the pool to its warm count")
-		waitForWarmPool()
+		waitForWarmCount()
 	})
 })
 

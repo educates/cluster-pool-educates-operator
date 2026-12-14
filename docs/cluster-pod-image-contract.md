@@ -127,13 +127,13 @@ it starts Docker, also on its local socket for the image's own steps,
 creates the kind cluster from a kind node image preloaded in it, runs its
 install hook, which is empty, and writes the ready marker. The end-to-end
 suite runs pools of it, and an image for a kind of cluster builds on it,
-adding what its kind installs and nothing of the contract.
+adding what its kind of cluster installs and nothing of the contract.
 
 ### Building an image on the base image
 
 An image for a kind of cluster starts from the base image and adds three
-things at most: install hooks, preloaded images and, where its kind needs
-the cluster created differently, a kind configuration.
+things at most: install hooks, preloaded images and, where its kind of
+cluster needs the cluster created differently, a kind configuration.
 
 ```dockerfile
 FROM localhost:5001/cluster-pool/base-cluster-pod:latest

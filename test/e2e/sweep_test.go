@@ -43,7 +43,7 @@ var _ = Describe("The sweep", func() {
 		)))
 
 		By("returning the pool to its warm count")
-		waitForWarmPool()
+		waitForWarmCount()
 	})
 })
 
