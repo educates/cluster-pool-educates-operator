@@ -36,10 +36,12 @@ catches.
 - **The kagent cluster pod image** in the cluster's registry, built with
   [`images/kagent-cluster-pod/build.sh`](../../images/kagent-cluster-pod/README.md)
   as `localhost:5001/cluster-pool/kagent-cluster-pod:latest`.
-- **A copy of the Solo.io Site folder** running on the cluster with its
-  six kagent labs and its own LLM gateway in `solo-io-llm`, as
-  [`hack/proof/`](../../hack/proof/README.md) describes. Its labs are
-  renamed with `-cp`, and its portal is `solo-io-cp`.
+- **A copy of the Solo.io Site folder**, at
+  `~/Sites/solo-io-site-cluster-pool`, running on the cluster with its six
+  kagent labs and its own LLM gateway in `solo-io-llm`, made once with
+  `make cluster images render theme workshops site
+  CLUSTER_CONTEXT=$CONTEXT` in that folder. Its labs are renamed with
+  `-cp`, and its portal is `solo-io-cp`.
 - **bash 5** (Homebrew's on macOS), `jq`, `yq`, `curl`, Helm and
   `kubectl`.
 - **Disk.** A kagent cluster pod's Docker storage peaks at about 9 GB, and
@@ -226,16 +228,17 @@ lab's setup, is that block and not the lab.
 
 ## 5. Each lab, end to end
 
-[`hack/proof/`](../../hack/proof/README.md)'s scripts drive a session as a
-Learner would. `start-session.sh` requests one through the portal's REST
-API, as the Site does, follows its claim, and times it to a usable
-terminal and to the lab's setup marker; `run-instructions.sh` runs the
-lab's instructions, unchanged, page by page; and `end-session.sh` ends
-the session through the portal and times the claim's release. Each writes
-into `hack/proof/.results/<session>/`.
+[`hack/lab-sessions/`](../../hack/lab-sessions/README.md)'s scripts
+drive a session as a Learner would. `start-session.sh` requests one
+through the portal's REST API, as the Site does, follows its claim, and
+times it to a usable terminal and to the lab's setup marker;
+`run-instructions.sh` runs the lab's instructions, unchanged, page by
+page; and `end-session.sh` ends the session through the portal and times
+the claim's release. Each writes into
+`hack/lab-sessions/.results/<session>/`.
 
 ```sh
-cd hack/proof
+cd hack/lab-sessions
 ./start-session.sh solo-io-cp lab-b02-agent-mcp-tools-cp
 ./run-instructions.sh ~/Sites/solo-io-site-cluster-pool/courses/kagent/workshops/lab-b02-agent-mcp-tools-cp <session>
 ./end-session.sh solo-io-cp <session>

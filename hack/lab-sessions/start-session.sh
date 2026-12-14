@@ -2,7 +2,7 @@
 
 # Requests a session of a workshop from a training portal's REST API, as a
 # Site does for a Learner, and times it from the request to a usable
-# terminal: the Secret its cluster pod gives it, its workshop pod, its
+# terminal: its cluster claim's Secret, its workshop pod, its
 # address answering through the ingress, its dashboard and terminal loading
 # once activated, and kubectl and docker working in its workshop container.
 # Then it waits for the lab's own setup to write the marker its first page
@@ -16,8 +16,7 @@
 # from the operator: the timeline then follows the claim too, when it is
 # made, when it waits with PoolFull, when it is bound and when it is ready,
 # and records its events, and its cluster pod and UID, which end-session.sh
-# reads. For a session with no claim, run bind-session.sh --next first, so
-# that a cluster pod is bound to the session as soon as it appears.
+# reads.
 
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -102,7 +101,7 @@ log "Its dashboard answers ${dashboard%% *} at ${dashboard#* }, its terminal pag
 # A Learner's open dashboard polls the session's gateway, which keeps the
 # portal from ending the session as orphaned; keep-session.sh polls as it
 # does, until end-session.sh ends the session.
-nohup "$PROOF_DIR/keep-session.sh" "$session" "$host" > "$out/keep-session.log" 2>&1 &
+nohup "$SESSIONS_DIR/keep-session.sh" "$session" "$host" > "$out/keep-session.log" 2>&1 &
 echo $! > "$out/keep-session.pid"
 
 in_session() {
@@ -156,7 +155,6 @@ since() {
     echo "Session $session of $environment, its cluster pod $(cat "$out/cluster-pod" 2> /dev/null || echo unknown)."
     echo "From the request, by the clock of this machine:"
     echo "  portal answered the request          $(since "$t_response")"
-    [ -f "$out/session-seen" ] && echo "  binder saw the WorkshopSession        $(since "$(cat "$out/session-seen")")"
     if [ -n "$t_claim" ]; then
         echo "  ClusterClaim there                    $(since "$t_claim")"
         echo "  claim waits with PoolFull             $(since "$t_pool_full")"

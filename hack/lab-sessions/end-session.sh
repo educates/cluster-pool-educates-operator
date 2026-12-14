@@ -2,16 +2,14 @@
 
 # Ends a session through its portal's REST API, as a Site does when a
 # Learner ends one, stops the poller start-session.sh started for it, and
-# waits until its WorkshopSession is gone, and with it the Secret its
-# cluster pod gave it.
+# waits until its WorkshopSession is gone.
 #
 #   end-session.sh <portal> <session>
 #
 # A session whose cluster claim start-session.sh followed has its cluster
 # pod deleted by the claim's release: this then waits until the claim and
 # the cluster pod are gone too, and times each from the request to end the
-# session, into .results/<session>/release.txt. A cluster pod bound by
-# bind-session.sh stays, for cluster-pod.sh delete.
+# session, into .results/<session>/release.txt.
 
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

@@ -1,31 +1,25 @@
-# What the proof's scripts share. Sourced, never run.
+# What the session scripts share. Sourced, never run.
 
 if [ "${BASH_VERSINFO[0]}" -lt 5 ]; then
-    echo "The proof's scripts need bash 5 or later, as Homebrew's on macOS." >&2
+    echo "The session scripts need bash 5 or later, as Homebrew's on macOS." >&2
     exit 1
 fi
 
-PROOF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SESSIONS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-# The Educates local cluster, by its kube context, whichever is current.
-CONTEXT=${CONTEXT:-kind-educates}
+# The kube context of the Educates cluster the sessions run on. Every
+# kubectl command names it, and none changes the current context.
+if [ -z "${CONTEXT:-}" ]; then
+    echo "CONTEXT must name the kube context of the Educates cluster, as kind-educates-cluster-pool." >&2
+    exit 1
+fi
 
-# The namespace of the hand-made cluster pods, and the image they run.
-NAMESPACE=${NAMESPACE:-cluster-pool-proof}
-IMAGE=${IMAGE:-localhost:5001/cluster-pool/kagent-cluster-pod:draft}
+# The namespace of the cluster pods, the chart's unless it names another.
+NAMESPACE=${NAMESPACE:-cluster-pool-pods}
 
-# Where the certificates and keys of each cluster pod are minted, and where
-# measurements are written. Git ignores both.
-CERTS_ROOT=$PROOF_DIR/.certs
-RESULTS_ROOT=$PROOF_DIR/.results
-
-# The kind cluster's name, and the cluster pod's ports.
-CLUSTER_NAME=session
-DOCKER_PORT=2376
-API_SERVER_PORT=6443
-
-# The label that selects a cluster pod, and its Service, by its name.
-POD_LABEL=clusterpool.operators.educates.dev/cluster-pod
+# Where each session's timelines and measurements are written. Git ignores
+# it.
+RESULTS_ROOT=$SESSIONS_DIR/.results
 
 kc() {
     kubectl --context "$CONTEXT" "$@"
@@ -44,15 +38,9 @@ die() {
     exit 1
 }
 
-# The DNS name of a cluster pod's Service.
-service_dns_name() {
-    printf '%s.%s.svc.cluster.local\n' "$1" "$NAMESPACE"
-}
-
 # Where a session's cluster claim is, as one line: its phase, the reason
 # of its Bound condition and its cluster pod, each - while it has none, and
-# its UID. Prints nothing when the session has no claim, as when
-# bind-session.sh binds it by hand.
+# its UID. Prints nothing when the session has no claim.
 claim_state() {
     kc get clusterclaim "$2" --namespace "$1" --output json 2> /dev/null \
         | jq -r '[.status.phase // "-",

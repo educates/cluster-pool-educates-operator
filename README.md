@@ -37,7 +37,7 @@ training portal that hosts it, is in
 | `internal/pki/` | The CAs and certificates the operator mints for cluster pods |
 | `charts/cluster-pool-educates-operator/` | The Helm chart, the only way to install the operator, with the generated CRDs and RBAC |
 | `images/` | The cluster pod images |
-| `hack/proof/` | Scripts that do by hand, on a local cluster, what the operator does, and drive the sessions that validate the kagent labs |
+| `hack/lab-sessions/` | Scripts that drive a lab's session as a Learner would and time it, which validate the kagent labs on the operator |
 | `test/e2e/` | The end-to-end suite, run on a kind cluster of its own |
 
 ## Requirements

@@ -139,7 +139,7 @@ these sizes as its example, is in
 | --- | --- | --- |
 | Warm and maximum, on the `cluster-pool` test cluster | Warm 1, maximum 2 | One ready cluster pod for the next session and room for a second |
 | CPU | Request 1, limit 4 | The install peaks at 1.1 to 1.8 cores, a session at 0.3 to 1.2, idle at a median of 0.13 |
-| Memory | Request 3.25 GiB, limit 6 GiB | The working set peaked at 3.17 GiB, in B02; the limit is the one the proof tested |
+| Memory | Request 3.25 GiB, limit 6 GiB | The working set peaked at 3.17 GiB, in B02, which the request covers; the limit, nearly twice that peak, held in all six labs, with the page cache filling up to it |
 | Docker storage | 12 GiB | Docker's data peaked at 6.8 GiB as the kubelet counts it and 8.6 GiB by `du`, in B02 |
 | Startup timeout | 5 minutes | About twice the slowest pod measured |
 
