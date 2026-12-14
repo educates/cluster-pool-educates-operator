@@ -1,0 +1,7 @@
+# Everything is ignored but the Go sources, without their tests, and the
+# module files.
+**
+!**/*.go
+**/*_test.go
+!go.mod
+!go.sum

@@ -1,0 +1,12 @@
+{{- /*
+The namespace the cluster pods run in. Every cluster pod is privileged, so
+the namespace enforces the privileged Pod Security level, and it is apart from
+the operator's own namespace.
+*/}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "cluster-pool-educates-operator.clusterPodNamespace" . }}
+  labels:
+    {{- include "cluster-pool-educates-operator.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: privileged
