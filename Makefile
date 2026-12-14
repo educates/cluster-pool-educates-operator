@@ -192,6 +192,12 @@ e2e-deploy: ## Install Educates' two CRDs and the chart, with the loaded operato
 		--set image.tag="$(lastword $(subst :, ,$(E2E_OPERATOR_IMG)))" \
 		--set image.pullPolicy=Never \
 		--wait --timeout 5m
+	@# The image's tag stays the same when it is built and loaded again, so
+	@# the operator is restarted to run the one loaded last.
+	kubectl --kubeconfig "$(E2E_KUBECONFIG)" --namespace cluster-pool-system \
+		rollout restart deployment --selector app.kubernetes.io/instance=cluster-pool
+	kubectl --kubeconfig "$(E2E_KUBECONFIG)" --namespace cluster-pool-system \
+		rollout status deployment --selector app.kubernetes.io/instance=cluster-pool --timeout 2m
 
 .PHONY: e2e-cluster-delete
 e2e-cluster-delete: ## Delete the e2e kind cluster and its kubeconfig.
