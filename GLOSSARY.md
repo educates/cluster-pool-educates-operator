@@ -112,6 +112,13 @@ one cluster pod at a time.
 _Avoid_: allocation, which Educates uses for handing a session to a
 Learner; assignment
 
+**Release**:
+What ends a binding: when a cluster claim goes, the operator deletes its
+cluster pod, and with it everything made for the pod, before it lets the
+claim go. The sweep deletes a claimed cluster pod whose claim went
+without its release.
+_Avoid_: cleanup. Not a Helm release, an installation of a chart
+
 **Cluster pod image contract**:
 What the operator gives a cluster pod image, and what the image must do
 in return, which every image for a kind of cluster meets. It is
