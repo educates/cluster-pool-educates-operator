@@ -86,7 +86,54 @@ case_ready() {
 
     check_refuses_strangers
     check_counts_kind_node
+    check_survives_out_of_memory
     end
+}
+
+# At the pod's memory limit the kernel kills the process at fault, not the
+# whole container. A container of the pod's Docker reads /dev/zero into
+# memory, with no limit of its own and the highest out-of-memory score, as a
+# BestEffort pod of the kind cluster has. It must end OOMKilled while the pod
+# stays ready, never restarted, and the kind cluster keeps answering. The
+# kernel may also kill kubectl exec's own processes, which run with the
+# pod's score, so each step inside the pod is retried.
+check_survives_out_of_memory() {
+    local node_container=$CLUSTER_NAME-control-plane container_id scope hog= events status out i
+    container_id=$(kc get pod "$current_pod" --output jsonpath='{.status.containerStatuses[0].containerID}')
+    container_id=${container_id#*://}
+    kc exec "$current_pod" -- docker run --detach --name memory-hog --oom-score-adj 1000 \
+        --entrypoint tail docker.io/kindest/node:v1.35.0 /dev/zero > /dev/null 2>&1 || :
+    for i in $(seq 60); do
+        hog=$(kc exec "$current_pod" -- \
+            docker inspect --format '{{.State.Status}} OOMKilled={{.State.OOMKilled}}' memory-hog 2> /dev/null) || hog=
+        [ "$hog" != "exited OOMKilled=true" ] || break
+        sleep 2
+    done
+    status=$(kc get pod "$current_pod" --output json | jq -r '[
+        .status.phase,
+        "ready=" + ([.status.conditions[]? | select(.type == "Ready") | .status][0] // "none"),
+        "restarts=" + (.status.containerStatuses[0].restartCount | tostring),
+        (.status.containerStatuses[0].state | keys[0]
+            + (if .terminated then " " + .terminated.reason else "" end))
+    ] | join(" ")')
+    events=
+    for i in 1 2 3; do
+        events=$(kc exec "$current_pod" -- sh -c "
+            scope=\$(find /sys/fs/cgroup -maxdepth 6 -type d -name 'cri-containerd-$container_id.scope' | head -n 1)
+            printf 'oom_group=%s ' \"\$(cat \$scope/memory.oom.group)\"
+            grep -E '^oom_(group_)?kill ' \$scope/memory.events | paste -sd ' ' -
+            printf 'kind node %s' \"\$(docker inspect --format '{{.State.Status}}' $node_container)\"
+        " 2> /dev/null | paste -sd ' ' -) && break
+        sleep 2
+    done
+    out=$(in_client kubectl get nodes --no-headers 2>&1) || :
+    if [ "$hog" = "exited OOMKilled=true" ] && [ "$status" = "Running ready=True restarts=0 running" ] \
+            && grep -Eq 'oom_kill [1-9][0-9]* oom_group_kill 0 kind node running' <<< "$events" \
+            && grep -Eq "^$CLUSTER_NAME-control-plane +Ready " <<< "$out"; then
+        pass "at its memory limit the pod loses the process at fault alone: hog $hog; pod $status; $events; $out"
+    else
+        fail "at its memory limit the pod loses the process at fault alone: hog ${hog:-gone}; pod $status; ${events:-no cgroup events}; $out"
+    fi
 }
 
 # Bytes from a size as docker stats prints it, such as 612.4MiB.

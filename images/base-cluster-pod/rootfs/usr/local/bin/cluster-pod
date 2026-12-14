@@ -1,8 +1,9 @@
 #!/bin/bash
 
 # The entrypoint of a cluster pod. In order, it enters a cgroup namespace of
-# its own, so that Docker's containers stay in the pod's cgroup; starts
-# Docker, listening on its port with TLS verified against the CA it is given;
+# its own, so that Docker's containers stay in the pod's cgroup; has the
+# kernel kill one process, not the whole pod, at the pod's memory limit;
+# starts Docker, listening on its port with TLS verified against the CA it is given;
 # loads the preloaded images; creates the kind cluster, whose API server
 # presents a certificate signed by the CA it is given and naming the pod's
 # Service; and writes the ready marker. It then lives as long as Docker does.
@@ -80,6 +81,18 @@ if [ "${CLUSTER_POD_REMOUNT_CGROUP:-}" = 1 ]; then
     umount --lazy /sys/fs/cgroup
     mount -t cgroup2 cgroup2 /sys/fs/cgroup
 fi
+
+# The kubelet sets memory.oom.group on a container's cgroup, so that when the
+# pod reaches its memory limit the kernel kills every process in it: here the
+# whole cluster, for one workload too many. A cluster pod is a node of its
+# own, whose kubelet restarts what the kernel kills, so the pod lets the
+# kernel kill the one process it picks, and takes its own processes, Docker's
+# among them, off the kernel's list. Docker gives its containers' processes
+# a score of their own. The values go without a trailing newline, which
+# Docker Desktop's kernel answers with EINVAL.
+printf %s 0 > /sys/fs/cgroup/memory.oom.group
+printf %s -999 > /proc/1/oom_score_adj
+printf %s -999 > /proc/self/oom_score_adj
 
 mkdir -p "$STATE_DIR" "$WORK_DIR"
 rm -f "$READY_MARKER" "$STATE_DIR/phases"
