@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/uuid"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
@@ -131,8 +132,84 @@ var _ = Describe("ClusterPool", func() {
 			Expect(container.ReadinessProbe.Exec.Command).To(Equal(
 				[]string{"test", "-f", "/run/cluster-pod/ready"}))
 		})
+
+		It("replaces an unclaimed cluster pod that is deleted", func() {
+			pool := newPool("replaced", 2, 2)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			pods := eventuallyClusterPods(pool, 2)
+
+			Expect(k8sClient.Delete(ctx, &pods[0])).To(Succeed())
+
+			Eventually(func() []string {
+				return podNames(clusterPodsOf(pool))
+			}, pollTimeout, pollInterval).Should(SatisfyAll(
+				HaveLen(2),
+				ContainElement(pods[1].Name),
+				Not(ContainElement(pods[0].Name)),
+			))
+		})
+
+		It("adds cluster pods when warm is raised", func() {
+			pool := newPool("raised-warm", 1, 3)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			eventuallyClusterPods(pool, 1)
+
+			pool = getPool(pool.Name)
+			pool.Spec.Warm = 3
+			Expect(k8sClient.Update(ctx, pool)).To(Succeed())
+
+			eventuallyClusterPods(pool, 3)
+			consistentlyClusterPods(pool, 3)
+		})
+
+		It("keeps its warm count of unclaimed cluster pods beside its claimed ones, never passing its maximum", func() {
+			pool := newPool("capped", 2, 3)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			pods := eventuallyClusterPods(pool, 2)
+
+			// One claimed: the pool starts a third pod to keep two unclaimed.
+			bindClusterPod(&pods[0], "session-1")
+			pods = eventuallyClusterPods(pool, 3)
+
+			// Two claimed: keeping two unclaimed would take four, past the
+			// maximum of three.
+			bindClusterPod(unclaimedOf(pods)[0], "session-2")
+			consistentlyClusterPods(pool, 3)
+		})
 	})
 })
+
+// bindClusterPod writes on a cluster pod the labels of a binding to a claim
+// named after a session, standing in for the claim's binding.
+func bindClusterPod(pod *corev1.Pod, session string) {
+	GinkgoHelper()
+
+	patch := client.MergeFrom(pod.DeepCopy())
+	pod.Labels[clusterpoolv1alpha1.LabelClaimNamespace] = "lab-kagent-w01"
+	pod.Labels[clusterpoolv1alpha1.LabelClaimName] = session
+	pod.Labels[clusterpoolv1alpha1.LabelClaimUID] = string(uuid.NewUUID())
+	Expect(k8sClient.Patch(ctx, pod, patch)).To(Succeed())
+}
+
+// unclaimedOf returns the cluster pods bound to no claim.
+func unclaimedOf(pods []corev1.Pod) []*corev1.Pod {
+	var unclaimed []*corev1.Pod
+	for i := range pods {
+		if _, claimed := pods[i].Labels[clusterpoolv1alpha1.LabelClaimUID]; !claimed {
+			unclaimed = append(unclaimed, &pods[i])
+		}
+	}
+	return unclaimed
+}
+
+// podNames returns the names of pods.
+func podNames(pods []corev1.Pod) []string {
+	names := make([]string, 0, len(pods))
+	for _, pod := range pods {
+		names = append(names, pod.Name)
+	}
+	return names
+}
 
 var _ = Describe("A cluster pod's own objects", func() {
 	var stopManager func()

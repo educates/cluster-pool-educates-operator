@@ -63,7 +63,10 @@ func (r *ClusterPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 
-	missing := min(pool.Spec.Warm-int32(len(pods)), pool.Spec.Maximum-int32(len(pods)))
+	// Enough new pods to keep the warm count unclaimed, as long as claimed
+	// and unclaimed together stay within the maximum.
+	unclaimed := int32(len(pods)) - countClaimed(pods)
+	missing := min(pool.Spec.Warm-unclaimed, pool.Spec.Maximum-int32(len(pods)))
 	for range missing {
 		pod, err := r.createClusterPod(ctx, pool)
 		if err != nil {
@@ -96,6 +99,23 @@ func (r *ClusterPoolReconciler) clusterPods(ctx context.Context, pool *clusterpo
 		pods = append(pods, pod)
 	}
 	return pods, nil
+}
+
+// countClaimed counts the cluster pods bound to a claim.
+func countClaimed(pods []corev1.Pod) int32 {
+	var claimed int32
+	for i := range pods {
+		if isClaimed(&pods[i]) {
+			claimed++
+		}
+	}
+	return claimed
+}
+
+// isClaimed reports whether a cluster pod is bound to a claim.
+func isClaimed(pod *corev1.Pod) bool {
+	_, claimed := pod.Labels[clusterpoolv1alpha1.LabelClaimUID]
+	return claimed
 }
 
 // createClusterPod creates a cluster pod of a pool, naming it anew if the
