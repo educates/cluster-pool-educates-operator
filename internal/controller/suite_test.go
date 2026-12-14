@@ -59,6 +59,9 @@ var _ = BeforeSuite(func() {
 			// The chart's crds/ holds this operator's CRDs: there is no
 			// kustomize tree.
 			filepath.Join("..", "..", "charts", "cluster-pool-educates-operator", "crds"),
+			// Educates' WorkshopEnvironment and WorkshopSession, which a
+			// test creates in place of Educates.
+			filepath.Join("testdata", "crds", "educates"),
 		},
 		ErrorIfCRDPathMissing: true,
 	}
