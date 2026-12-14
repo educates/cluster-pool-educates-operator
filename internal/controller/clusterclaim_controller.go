@@ -250,7 +250,9 @@ func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *cluste
 		return fmt.Errorf("update the status: %w", err)
 	}
 
-	if previous := meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ConditionBound); previous == nil || previous.Reason != bound.Reason {
+	r.recordLostClusterPod(original, claim)
+	if previous := meta.FindStatusCondition(original.Status.Conditions, clusterpoolv1alpha1.ConditionBound); previous == nil ||
+		previous.Reason != bound.Reason || original.Status.ClusterPod != status.ClusterPod {
 		r.recordBinding(claim, pod, bound)
 	}
 	if written && !meta.IsStatusConditionTrue(original.Status.Conditions, clusterpoolv1alpha1.ConditionReady) {

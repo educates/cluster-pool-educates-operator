@@ -76,6 +76,9 @@ const (
 	// ReasonSecretWritten: the claim's cluster pod is ready and the claim's
 	// Secret is written.
 	ReasonSecretWritten = "SecretWritten"
+	// ReasonClusterPodFailed: the claim's cluster pod failed before it was
+	// ready, so the claim binds another.
+	ReasonClusterPodFailed = "ClusterPodFailed"
 )
 
 // ClusterClaim is a session's request for a cluster pod from one cluster
