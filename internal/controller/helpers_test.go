@@ -79,15 +79,17 @@ func ensureNamespaceExists(name string) {
 }
 
 // cleanup deletes every pool and claim and, since envtest runs no garbage
-// collector, everything their cluster pods and claims own. Namespaces
-// stay: envtest never finishes deleting one.
+// collector, everything their cluster pods and claims own. The operator is
+// stopped by then, so cleanup takes its finalizer off each claim, as a
+// forced deletion would. Namespaces stay: envtest never finishes deleting
+// one.
 func cleanup() {
 	GinkgoHelper()
 
 	claims := &clusterpoolv1alpha1.ClusterClaimList{}
 	Expect(k8sClient.List(ctx, claims)).To(Succeed())
 	for i := range claims.Items {
-		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &claims.Items[i]))).To(Succeed())
+		forceDelete(&claims.Items[i])
 	}
 	Expect(k8sClient.DeleteAllOf(ctx, &corev1.Secret{}, client.InNamespace(workshopNamespace))).To(Succeed())
 
@@ -104,6 +106,24 @@ func cleanup() {
 	for i := range services.Items {
 		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &services.Items[i]))).To(Succeed())
 	}
+}
+
+// forceDelete deletes a claim without waiting for the operator, as
+// `kubectl delete --force` with its finalizers removed does.
+func forceDelete(claim *clusterpoolv1alpha1.ClusterClaim) {
+	GinkgoHelper()
+
+	live := &clusterpoolv1alpha1.ClusterClaim{}
+	err := k8sClient.Get(ctx, clientKey(claim), live)
+	if apierrors.IsNotFound(err) {
+		return
+	}
+	Expect(err).NotTo(HaveOccurred())
+	if len(live.Finalizers) > 0 {
+		live.Finalizers = nil
+		Expect(client.IgnoreNotFound(k8sClient.Update(ctx, live))).To(Succeed())
+	}
+	Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, live))).To(Succeed())
 }
 
 // quantity parses a resource quantity.

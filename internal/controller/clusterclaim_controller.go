@@ -66,7 +66,10 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !claim.DeletionTimestamp.IsZero() {
-		return ctrl.Result{}, nil
+		return r.release(ctx, claim)
+	}
+	if err := r.ensureReleaseFinalizer(ctx, claim); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// The cluster pod bound to the claim, binding one when none is. Losing a

@@ -15,10 +15,11 @@ rules:
   - clusterpool.operators.educates.dev
   resources:
   - clusterclaims
-  - clusterpools
   verbs:
   - get
   - list
+  - patch
+  - update
   - watch
 - apiGroups:
   - clusterpool.operators.educates.dev
@@ -36,6 +37,14 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - clusterpool.operators.educates.dev
+  resources:
+  - clusterpools
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - events.k8s.io
   resources:

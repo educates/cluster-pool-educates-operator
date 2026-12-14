@@ -407,10 +407,9 @@ var _ = Describe("ClusterClaim", func() {
 			}, 2*time.Second, pollInterval).Should(BeEmpty())
 			consistentlyClusterPods(pool, 1)
 
-			// The first claim goes, and its cluster pod with it, as a
-			// session's end releases them.
+			// The first claim goes, as at a session's end, and its release
+			// deletes its cluster pod.
 			Expect(k8sClient.Delete(ctx, first)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, taken)).To(Succeed())
 
 			pod := eventuallyBoundClusterPod(waiting)
 			Expect(pod.Name).NotTo(Equal(taken.Name))
