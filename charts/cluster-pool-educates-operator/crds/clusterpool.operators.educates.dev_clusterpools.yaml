@@ -64,6 +64,70 @@ spec:
               ClusterPoolSpec declares one kind of cluster: the cluster pods that make
               it, and how many the pool keeps.
             properties:
+              claimAuthorization:
+                description: |-
+                  ClaimAuthorization says which claims the pool admits, beyond being a
+                  live session's, which every claim must be. With none, the pool
+                  admits a live session's claim from any workshop namespace.
+                properties:
+                  namespaceSelector:
+                    description: |-
+                      NamespaceSelector selects, by label, the workshop namespaces whose
+                      claims the pool admits. Educates labels a workshop namespace with the
+                      names of its workshop, training portal and workshop environment, as
+                      training.educates.dev/workshop.name. Absent, the pool admits every
+                      workshop namespace.
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  sharedSecret:
+                    description: |-
+                      SharedSecret, when set, is what a claim must present as its own
+                      claimAuthorization.sharedSecret for the pool to admit it, so a
+                      Workshop must be written to use the pool.
+                    type: string
+                type: object
               maximum:
                 description: |-
                   Maximum is the hard cap on the pool's cluster pods, claimed and

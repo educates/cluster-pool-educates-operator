@@ -101,6 +101,35 @@ build: manifests generate fmt vet ## Build the manager binary.
 run: manifests generate fmt vet ## Run the operator against the current kubeconfig, without leader election.
 	go run ./cmd --cluster-pod-namespace=$(CLUSTER_POD_NAMESPACE)
 
+##@ Educates
+
+# Educates' WorkshopEnvironment and WorkshopSession CRDs, which the operator
+# reads to admit a claim. The envtest suite serves them in place of
+# Educates. They come from the Educates commit EDUCATES_REF, the one the
+# test cluster runs: refresh them when that moves, and not otherwise.
+EDUCATES_REPOSITORY ?= educates/educates-training-platform
+EDUCATES_REF ?= 1db98c3a1bcf30600dbaab5a598db3669444ec59
+EDUCATES_CRD_SOURCE_DIR ?= installer/charts/educates-training-platform/charts/session-manager/crds
+EDUCATES_CRD_KINDS ?= workshopenvironment workshopsession
+EDUCATES_CRD_DIR ?= internal/controller/testdata/crds/educates
+
+.PHONY: vendor-educates-crds
+vendor-educates-crds: ## Re-pull Educates' WorkshopEnvironment and WorkshopSession CRDs from EDUCATES_REF.
+	@tmp="$$(mktemp -d)"; \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	for kind in $(EDUCATES_CRD_KINDS); do \
+		path="$(EDUCATES_CRD_SOURCE_DIR)/$$kind.yaml"; \
+		url="https://raw.githubusercontent.com/$(EDUCATES_REPOSITORY)/$(EDUCATES_REF)/$$path"; \
+		curl -sSLf -o "$$tmp/$$kind.yaml" "$$url" \
+			|| { echo "ERROR: could not fetch $$url" >&2; exit 1; }; \
+		{ \
+			printf '%s\n' "# Vendored from $(EDUCATES_REPOSITORY)@$(EDUCATES_REF):$$path"; \
+			printf '%s\n' '# by `make vendor-educates-crds`: change EDUCATES_REF there, not this file.'; \
+			cat "$$tmp/$$kind.yaml"; \
+		} > "$(EDUCATES_CRD_DIR)/$$kind.yaml"; \
+	done; \
+	echo "Refreshed $(EDUCATES_CRD_DIR) from $(EDUCATES_REPOSITORY)@$(EDUCATES_REF): review the diff before committing."
+
 ##@ Build
 
 .PHONY: docker-build

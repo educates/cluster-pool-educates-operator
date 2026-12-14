@@ -56,7 +56,7 @@ var _ = Describe("A claim's release", func() {
 		Eventually(func(g Gomega) {
 			live := getClaim(g, claim)
 			g.Expect(live.Finalizers).NotTo(BeEmpty(), "the operator holds every claim it reconciles")
-			g.Expect(meta.FindStatusCondition(live.Status.Conditions, "Bound")).To(
+			g.Expect(meta.FindStatusCondition(live.Status.Conditions, "Authorized")).To(
 				HaveField("Reason", "PoolNotFound"))
 		}, pollTimeout, pollInterval).Should(Succeed())
 
@@ -102,11 +102,8 @@ var _ = Describe("A claim's release", func() {
 	})
 })
 
-// holdFinalizer stands in for something other than the operator that keeps
-// a cluster pod from going once it is deleted.
-const holdFinalizer = "test.clusterpool.operators.educates.dev/hold"
-
-// hold keeps a cluster pod from going once it is deleted.
+// hold keeps a cluster pod from going once it is deleted, as something
+// other than the operator holding it would.
 func hold(pod *corev1.Pod) {
 	GinkgoHelper()
 

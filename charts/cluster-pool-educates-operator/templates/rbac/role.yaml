@@ -7,6 +7,14 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
   - secrets
   verbs:
   - create
@@ -52,6 +60,15 @@ rules:
   verbs:
   - create
   - patch
+- apiGroups:
+  - training.educates.dev
+  resources:
+  - workshopenvironments
+  - workshopsessions
+  verbs:
+  - get
+  - list
+  - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

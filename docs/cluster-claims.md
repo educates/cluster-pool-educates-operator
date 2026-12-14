@@ -1,15 +1,16 @@
 # Cluster claims and their Secrets
 
-A session gets a cluster by making a ClusterClaim. The operator binds the
-claim to a cluster pod of the pool it names and, once that cluster pod is
+A session gets a cluster by making a ClusterClaim. The operator checks
+that the claim is a live session's and that the pool it names admits it,
+binds it to a cluster pod of that pool and, once that cluster pod is
 ready, writes the claim's Secret beside the claim, holding everything the
 session needs to use the cluster: a kubeconfig for the kind cluster, the
 Docker client's certificates and `DOCKER_HOST`.
 
-This page describes a claim, how it is bound, the keys of its Secret,
-what happens when it goes, and what its status and events say. How a
-Platform administrator writes the pool a claim takes from is in
-[Writing a cluster pool](writing-a-cluster-pool.md).
+This page describes a claim, how it is admitted and bound, the keys of
+its Secret, what happens when it goes, and what its status and events
+say. How a Platform administrator writes the pool a claim takes from is
+in [Writing a cluster pool](writing-a-cluster-pool.md).
 
 ## A claim
 
@@ -32,6 +33,16 @@ Workshop needs no RBAC of its own for its claim.
 | Field | Required | What it sets |
 | --- | --- | --- |
 | `spec.pool` | Yes | The ClusterPool the claim takes a cluster pod from, and so its kind of cluster. It cannot be changed once set: the API server refuses the change |
+| `spec.claimAuthorization.sharedSecret` | When the pool asks for one | The shared secret the claim presents to its pool, which must equal the pool's own |
+
+A claim on a pool that asks for a shared secret presents it:
+
+```yaml
+spec:
+  pool: kagent
+  claimAuthorization:
+    sharedSecret: kagent-course-2026
+```
 
 A claim's name is at most 63 characters, which the API server checks. A
 claim is named after its session, whose name Educates puts in the
@@ -40,10 +51,54 @@ and a label value is at most 63 characters. The operator matches the
 claim's name against that label, and records it in a label of its cluster
 pod.
 
+## How a claim is admitted
+
+A claim binds a cluster pod only when it is a live session's and its pool
+admits it. The operator checks, in this order, that:
+
+1. the claim's namespace is a workshop namespace: a WorkshopEnvironment of
+   the same name exists and is not being deleted, since Educates names a
+   workshop namespace after its workshop environment;
+2. the claim is named after a WorkshopSession of that WorkshopEnvironment,
+   one whose `spec.environment.name` is the namespace's name, which is not
+   being deleted;
+3. the claim's pool exists and is not being deleted;
+4. the claim's namespace's labels match the pool's namespace selector,
+   when the pool has one;
+5. the claim presents the pool's shared secret, when the pool sets one.
+
+So nothing but a session can hold a cluster pod, and since a namespace
+holds one claim of a name, a session holds at most one. How a Platform
+administrator sets a pool's namespace selector and shared secret is in
+[Writing a cluster pool](writing-a-cluster-pool.md#claimauthorization).
+
+A claim a check refuses stays `Pending`, bound to nothing, with its
+`Authorized` condition false and a warning event, whose reason names the
+check:
+
+- **`NotASession`**: the claim is not a live session's. Its namespace has
+  no WorkshopEnvironment of its name, or no WorkshopSession of that
+  environment has the claim's name, or either is being deleted.
+- **`PoolNotFound`**: no ClusterPool has the claim's pool's name, or it is
+  being deleted.
+- **`AwaitingAuthorization`**: the claim's pool does not admit it. Its
+  namespace's labels do not match the pool's namespace selector, or it
+  does not present the pool's shared secret.
+
+The operator checks a refused claim again whenever its WorkshopSession,
+its WorkshopEnvironment, its namespace or its pool changes, and each
+minute besides. So relabelling the namespace, or changing the pool's
+claim authorization, admits a waiting claim with no change to the claim.
+
+The checks apply until a claim binds. A bound claim keeps its cluster pod
+when a later check would refuse it, such as when its namespace is
+relabelled or its WorkshopSession is being deleted: the session already
+uses its cluster, and the claim goes with the session.
+
 ## How a claim is bound
 
-The operator binds a claim that names an existing pool to the pool's
-unclaimed cluster pod nearest to ready:
+The operator binds an admitted claim to its pool's unclaimed cluster pod
+nearest to ready:
 
 1. a warm pod, ready and unclaimed, when the pool has one;
 2. else the oldest unclaimed pod still starting, which is the furthest
@@ -51,13 +106,10 @@ unclaimed cluster pod nearest to ready:
 3. else a new cluster pod, when the pool's cluster pods, claimed and
    unclaimed together, are fewer than its maximum.
 
-Otherwise the claim waits, `Pending`, and binds as soon as it can:
-
-- **`PoolFull`**: the pool has no unclaimed pod and is at its maximum. The
-  claim binds once a cluster pod frees, when another claim's goes, or once
-  the pool's maximum is raised.
-- **`PoolNotFound`**: no ClusterPool has the claim's pool's name, or it is
-  being deleted. The claim binds once the pool exists.
+Otherwise the claim waits, `Pending`, with the reason `PoolFull`: the
+pool has no unclaimed pod and is at its maximum. The claim binds once a
+cluster pod frees, when another claim's goes, or once the pool's maximum
+is raised.
 
 The binding is recorded on the cluster pod, as three labels naming the
 claim's namespace, name and UID:
@@ -194,7 +246,7 @@ lab-kagent-w01-m3d9  kagent   Bound   kagent-z2k7c   40s
 
 | Phase | What it means |
 | --- | --- |
-| `Pending` | The claim is bound to no cluster pod yet. Its `Bound` condition says why |
+| `Pending` | The claim is bound to no cluster pod yet. Its `Authorized` condition says why when a check refuses it, and its `Bound` condition otherwise |
 | `Bound` | The claim is bound to a cluster pod that is still starting. It has no Secret yet |
 | `Ready` | The claim's cluster pod is ready, and its Secret is written |
 
@@ -202,18 +254,24 @@ The claim's conditions say why it is where it is:
 
 | Condition | Status | Reason | What it means |
 | --- | --- | --- | --- |
+| `Authorized` | `True` | `Authorized` | The claim is a live session's, and its pool admits it |
+| `Authorized` | `False` | `NotASession` | The claim is not a live session's |
+| `Authorized` | `False` | `PoolNotFound` | The claim's pool does not exist, or is being deleted |
+| `Authorized` | `False` | `AwaitingAuthorization` | The claim's pool does not admit it |
 | `Bound` | `True` | `Bound` | The claim is bound to the cluster pod its message names |
+| `Bound` | `False` | `NotAuthorized` | A check refuses the claim, so it binds nothing |
 | `Bound` | `False` | `PoolFull` | The pool has no unclaimed pod and is at its maximum |
-| `Bound` | `False` | `PoolNotFound` | The claim's pool does not exist, or is being deleted |
 | `Ready` | `True` | `SecretWritten` | The cluster pod is ready, and the claim's Secret is written |
 | `Ready` | `False` | `Starting` | The claim's cluster pod is still starting |
 | `Ready` | `False` | `NotBound` | The claim is bound to no cluster pod yet |
 
 The claim's events follow the same steps, each once as it happens:
-`PoolNotFound` and `PoolFull`, warnings, while it waits; `Bound`, naming
-its cluster pod; `Ready`, once its Secret is written; `Released`, naming
-the cluster pod its release deletes; and `ReleaseTimedOut`, a warning,
-when the claim goes without waiting longer for its cluster pod.
+`NotASession`, `PoolNotFound`, `AwaitingAuthorization` and `PoolFull`,
+warnings, while it waits; `Bound`, naming its cluster pod; `Ready`, once
+its Secret is written; `Released`, naming the cluster pod its release
+deletes; and `ReleaseTimedOut`, a warning, when the claim goes without
+waiting longer for its cluster pod. The message of a condition or event
+says which check refused the claim, without the shared secret.
 Kubernetes keeps a claim's events after the claim has gone, an hour
 unless the API server is told otherwise, so a release can be followed
 once the claim is gone.
@@ -223,7 +281,11 @@ kubectl describe clusterclaim lab-kagent-w01-m3d9 --namespace lab-kagent-w01
 kubectl events --namespace lab-kagent-w01 --for clusterclaim/lab-kagent-w01-m3d9
 ```
 
-A claim that stays `PoolFull` means its pool is too small for its demand,
+A claim that stays `NotASession` is not made as a session object, or is
+named after something other than its session. One that stays
+`AwaitingAuthorization` belongs to a Workshop its pool is not kept for,
+or whose claim lacks the pool's shared secret. A claim that stays
+`PoolFull` means its pool is too small for its demand,
 which the pool's `AtMaximum` reason also shows. A claim that stays `Bound`
 waits for its cluster pod, whose log shows what it is doing:
 

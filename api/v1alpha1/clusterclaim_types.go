@@ -6,13 +6,27 @@ import (
 )
 
 // ClusterClaimSpec names the cluster pool a claim takes its cluster pod
-// from.
+// from, and what it presents to that pool's claim authorization.
 type ClusterClaimSpec struct {
 	// Pool names the ClusterPool the claim takes a cluster pod from, and so
 	// the kind of cluster its claimant gets. It cannot be changed once set.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="pool cannot be changed"
 	Pool string `json:"pool"`
+
+	// ClaimAuthorization is what the claim presents to its pool's claim
+	// authorization.
+	// +optional
+	ClaimAuthorization *ClusterClaimAuthorization `json:"claimAuthorization,omitempty"`
+}
+
+// ClusterClaimAuthorization is what a claim presents to its pool's claim
+// authorization.
+type ClusterClaimAuthorization struct {
+	// SharedSecret must equal the pool's claimAuthorization.sharedSecret
+	// when the pool sets one.
+	// +optional
+	SharedSecret string `json:"sharedSecret,omitempty"`
 }
 
 // ClusterClaimPhase is where a claim is in its life.
@@ -47,7 +61,7 @@ type ClusterClaimStatus struct {
 	// +optional
 	SecretName string `json:"secretName,omitempty"`
 
-	// Conditions hold the claim's Bound and Ready conditions.
+	// Conditions hold the claim's Authorized, Bound and Ready conditions.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -58,6 +72,29 @@ type ClusterClaimStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
+// ConditionAuthorized is a claim's condition that it may bind a cluster
+// pod: it is a live session's, and its pool admits it. A claim is checked
+// until it binds, and a bound claim stays authorized.
+const ConditionAuthorized = "Authorized"
+
+// The reasons of a claim's Authorized condition.
+const (
+	// ReasonAuthorized: the claim is a live session's, and its pool admits
+	// it.
+	ReasonAuthorized = "Authorized"
+	// ReasonNotASession: the claim is not a live session's. Its namespace
+	// is no workshop namespace, or it is named after no WorkshopSession of
+	// that namespace's WorkshopEnvironment, or either is being deleted.
+	ReasonNotASession = "NotASession"
+	// ReasonPoolNotFound: the claim's pool does not exist, or is being
+	// deleted.
+	ReasonPoolNotFound = "PoolNotFound"
+	// ReasonAwaitingAuthorization: the claim's pool does not admit it: its
+	// namespace's labels do not match the pool's namespace selector, or it
+	// does not present the pool's shared secret.
+	ReasonAwaitingAuthorization = "AwaitingAuthorization"
+)
+
 // ConditionBound is a claim's condition that it is bound to a cluster pod.
 const ConditionBound = "Bound"
 
@@ -65,8 +102,9 @@ const ConditionBound = "Bound"
 const (
 	// ReasonBound: the claim is bound to a cluster pod.
 	ReasonBound = "Bound"
-	// ReasonPoolNotFound: the claim's pool does not exist.
-	ReasonPoolNotFound = "PoolNotFound"
+	// ReasonNotAuthorized: the claim binds no cluster pod until it is
+	// authorized.
+	ReasonNotAuthorized = "NotAuthorized"
 	// ReasonPoolFull: the claim's pool has no unclaimed cluster pod, and
 	// its maximum leaves no room for another.
 	ReasonPoolFull = "PoolFull"
