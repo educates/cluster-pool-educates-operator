@@ -23,6 +23,30 @@
 
 set -euo pipefail
 
+log() {
+    printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*"
+}
+
+# Records that a phase begins, in the log and, with the time in seconds
+# since the epoch, in $STATE_DIR/phases.
+current_phase=
+phase() {
+    current_phase=$1
+    printf '%s %s\n' "$1" "$EPOCHREALTIME" >> "$STATE_DIR/phases"
+    log "phase $1"
+}
+
+# When the container ends with an error, says in which phase, in the log
+# and in the termination message the pod's status shows.
+on_exit() {
+    local status=$? message
+    [ "$status" != 0 ] || return 0
+    message="The cluster pod failed in phase ${current_phase:-before start}, with exit code $status."
+    log "$message" >&2
+    printf '%s\n' "$message" > /dev/termination-log 2> /dev/null || :
+}
+trap on_exit EXIT
+
 SERVICE_DNS_NAME=${CLUSTER_POD_SERVICE_DNS_NAME:?must be the DNS name of the pod Service}
 CLUSTER_NAME=${CLUSTER_POD_CLUSTER_NAME:?must be the kind cluster name}
 DOCKER_PORT=${CLUSTER_POD_DOCKER_PORT:?must be the Docker port}
@@ -49,17 +73,6 @@ READY_MARKER=$STATE_DIR/ready
 DOCKERD_LOG=/var/log/dockerd.log
 
 export KUBECONFIG=$STATE_DIR/kubeconfig
-
-log() {
-    printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*"
-}
-
-# Records that a phase begins, in the log and, with the time in seconds
-# since the epoch, in $STATE_DIR/phases.
-phase() {
-    printf '%s %s\n' "$1" "$EPOCHREALTIME" >> "$STATE_DIR/phases"
-    log "phase $1"
-}
 
 if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
     log "The node runs cgroup v1: a cluster pod needs cgroup v2." >&2
@@ -167,6 +180,18 @@ apiServer:
 ' "$LIB_DIR/kind-config.yaml" > "$WORK_DIR/kind-config.yaml"
 kind create cluster --config "$WORK_DIR/kind-config.yaml" --image "$KIND_NODE_IMAGE" --wait 5m
 kubectl config set-cluster "kind-$CLUSTER_NAME" --server="https://127.0.0.1:$API_SERVER_PORT" > /dev/null
+
+# The claimant's kubeconfig names the Service's DNS name and trusts the
+# given CA alone, so a cluster whose API server presents anything else is a
+# failure, whatever kind configuration made it.
+if ! openssl s_client -connect "127.0.0.1:$API_SERVER_PORT" -servername "$SERVICE_DNS_NAME" \
+        -CAfile "$WORK_DIR/kind-pki/ca.crt" -verify_hostname "$SERVICE_DNS_NAME" -verify_return_error \
+        < /dev/null > "$WORK_DIR/api-server-tls.log" 2>&1; then
+    log "The API server's certificate doesn't verify against the given CA for $SERVICE_DNS_NAME:" >&2
+    cat "$WORK_DIR/api-server-tls.log" >&2
+    exit 1
+fi
+log "The API server presents a certificate for $SERVICE_DNS_NAME signed by the given CA."
 
 # The install hook: each file of install.d/, in name order, run with the
 # container's arguments and the pod's environment, where KUBECONFIG names

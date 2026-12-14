@@ -19,11 +19,17 @@
 #   hooks   the install hooks run in order before the ready marker, with
 #           the pod's arguments, environment and the kind cluster's
 #           kubeconfig
+#   hook-fails
+#           a failing install hook ends the container with an error, the
+#           pod never ready, and the termination message names the hook
+#   cluster-fails
+#           a failure creating the kind cluster, from a kind CA key that
+#           isn't its certificate's, does the same
 
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
-ALL_CASES=(ready hooks)
+ALL_CASES=(ready hooks hook-fails cluster-fails)
 
 failures=0
 current_pod=
@@ -272,6 +278,66 @@ then 20-record"
     else
         fail "the install hooks ran in order with the pod's arguments, environment and kubeconfig, before the ready marker: $(paste -sd '|' - <<< "$out")"
     fi
+    end
+}
+
+# Follows the current pod until it ends, and checks that it failed as a
+# cluster pod must: the container ended with an error, the pod was never
+# ready, the image's log has no ready phase, and the pod's termination
+# message names the phase that failed, matching $1.
+check_fails() {
+    local what=$1 message_pattern=$2 deadline status phase ever_ready=no exit_code message
+    deadline=$((SECONDS + ${TIMEOUT:-600}))
+    while :; do
+        status=$(kc get pod "$current_pod" --output json)
+        phase=$(jq -r .status.phase <<< "$status")
+        if [ "$(jq -r '.status.conditions[]? | select(.type == "Ready") | .status' <<< "$status")" = True ]; then
+            ever_ready=yes
+        fi
+        case "$phase" in Failed|Succeeded) break ;; esac
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            fail "$what: the pod is still $phase after ${TIMEOUT:-600} s"
+            return
+        fi
+        sleep 1
+    done
+    exit_code=$(jq -r '.status.containerStatuses[0].state.terminated.exitCode' <<< "$status")
+    message=$(jq -r '.status.containerStatuses[0].state.terminated.message // ""' <<< "$status")
+    if [ "$phase" = Failed ] && [ "$exit_code" != 0 ] && [ "$ever_ready" = no ] \
+            && ! kc logs "$current_pod" | grep -q 'phase ready' \
+            && grep -Eq "$message_pattern" <<< "$message"; then
+        pass "$what: the pod $phase, exit code $exit_code, never ready, no ready phase in its log; its termination message: $message"
+    else
+        fail "$what: the pod $phase, exit code $exit_code, ever ready: $ever_ready; its termination message: ${message:-none}; the end of its log: $(kc logs "$current_pod" --tail 5 2>&1 | paste -sd '|' -)"
+    fi
+}
+
+# A failing install hook fails the pod, and no ready marker is written.
+case_hook_fails() {
+    local work
+    begin check-hook-fails
+    work=$(mktemp -d)
+    mkdir "$work/hooks"
+    cat > "$work/hooks/10-fail" <<'EOF'
+#!/bin/sh
+echo "This hook fails, as the check asks." >&2
+exit 3
+EOF
+    HOOKS_DIR=$work/hooks runner create "$current_pod"
+    rm -rf "$work"
+    check_fails "a failing install hook fails the pod" 'install-10-fail.*exit code 3'
+    end
+}
+
+# A failure creating the kind cluster fails the pod, and no ready marker is
+# written. The pod is given a kind CA key that isn't its certificate's.
+case_cluster_fails() {
+    begin check-cluster-fails
+    "$TOOLS_DIR/mint-certs.sh" "$current_pod" > /dev/null
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+        -out "$CERTS_ROOT/$current_pod/kind-ca-key.pem" 2> /dev/null
+    runner create "$current_pod"
+    check_fails "a failure creating the kind cluster fails the pod" 'create-cluster'
     end
 }
 
