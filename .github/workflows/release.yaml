@@ -40,7 +40,7 @@ jobs:
     name: make ci
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v6
         with:
@@ -112,7 +112,7 @@ jobs:
       VERSION: ${{ needs.names.outputs.version }}
       RELEASE: ${{ needs.names.outputs.release }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v3
 
@@ -164,7 +164,7 @@ jobs:
       contents: read
       packages: write # push to GHCR
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # build.sh saves the preloaded images with docker save --platform,
       # which keeps an image's index only with the containerd image store,
@@ -274,7 +274,7 @@ jobs:
       VERSION: ${{ needs.names.outputs.version }}
       CHART_VERSION: ${{ needs.names.outputs.chart_version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: azure/setup-helm@v5
         with:
