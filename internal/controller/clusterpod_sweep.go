@@ -15,10 +15,6 @@ import (
 	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
 )
 
-// DefaultSweepInterval is how often the sweep runs, unless the operator is
-// given another interval.
-const DefaultSweepInterval = time.Minute
-
 // poolEventReasonClusterPodSwept is the reason of the event on a pool whose
 // cluster pod the sweep deletes, whose action is actionDelete.
 const poolEventReasonClusterPodSwept = "ClusterPodSwept"

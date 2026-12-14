@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"cmp"
 	"fmt"
 	"time"
 
@@ -23,14 +22,24 @@ type OperatorOptions struct {
 	ClusterPodNamespace string
 
 	// ReleaseTimeout bounds how long a claim being deleted waits for its
-	// cluster pod to go before it goes anyway. Zero means
-	// DefaultReleaseTimeout.
+	// cluster pod to go before it goes anyway.
 	ReleaseTimeout time.Duration
 
 	// SweepInterval is how often the sweep deletes the claimed cluster pods
-	// whose claim is gone. Zero means DefaultSweepInterval.
+	// whose claim is gone.
 	SweepInterval time.Duration
 }
+
+// The defaults of the operator's options, which its flags take unless
+// given others.
+const (
+	// DefaultReleaseTimeout bounds how long a claim being deleted waits for
+	// its cluster pod to go.
+	DefaultReleaseTimeout = 2 * time.Minute
+
+	// DefaultSweepInterval is how often the sweep runs.
+	DefaultSweepInterval = time.Minute
+)
 
 // CacheOptions returns the manager's cache options. The operator's grants
 // on pods, Services, NetworkPolicies and Secrets are in the cluster pods'
@@ -69,14 +78,14 @@ func SetupWithManager(mgr ctrl.Manager, options OperatorOptions) error {
 		Client:         mgr.GetClient(),
 		APIReader:      mgr.GetAPIReader(),
 		Recorder:       recorder,
-		ReleaseTimeout: cmp.Or(options.ReleaseTimeout, DefaultReleaseTimeout),
+		ReleaseTimeout: options.ReleaseTimeout,
 		pods:           pods,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the cluster claim controller: %w", err)
 	}
 	if err := mgr.Add(&clusterPodSweep{
 		pods:     pods,
-		interval: cmp.Or(options.SweepInterval, DefaultSweepInterval),
+		interval: options.SweepInterval,
 	}); err != nil {
 		return fmt.Errorf("set up the sweep of cluster pods: %w", err)
 	}

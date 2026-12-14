@@ -18,10 +18,6 @@ import (
 // the cluster pod bound to it is gone, or the release timeout has passed.
 const releaseFinalizer = "clusterpool.operators.educates.dev/release"
 
-// DefaultReleaseTimeout bounds how long a claim being deleted waits for its
-// cluster pod to go, unless the operator is given another bound.
-const DefaultReleaseTimeout = 2 * time.Minute
-
 // releaseRetry is how soon a release that failed is tried again. A fixed
 // interval, rather than the controller's growing backoff, keeps the retries
 // inside the release timeout.
