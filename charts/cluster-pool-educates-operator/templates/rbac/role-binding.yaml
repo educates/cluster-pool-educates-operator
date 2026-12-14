@@ -1,0 +1,68 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "cluster-pool-educates-operator.fullname" . }}-manager
+  labels:
+    {{- include "cluster-pool-educates-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  # The ClusterRole `make manifests` generates from the reconcilers'
+  # +kubebuilder:rbac markers into templates/rbac/role.yaml.
+  name: cluster-pool-educates-operator-manager
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cluster-pool-educates-operator.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# The Role `make manifests` generates into templates/rbac/role.yaml from the
+# markers that name the cluster pods' namespace: the cluster pods, and their
+# Services, NetworkPolicies and Secrets, in that namespace alone.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "cluster-pool-educates-operator.fullname" . }}-manager
+  namespace: {{ include "cluster-pool-educates-operator.clusterPodNamespace" . }}
+  labels:
+    {{- include "cluster-pool-educates-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cluster-pool-educates-operator-manager
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cluster-pool-educates-operator.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Leader election writes a Lease, and events about it, in the operator's own
+# namespace, so it takes a Role there rather than a cluster-wide grant.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "cluster-pool-educates-operator.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cluster-pool-educates-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "cluster-pool-educates-operator.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cluster-pool-educates-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "cluster-pool-educates-operator.fullname" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cluster-pool-educates-operator.fullname" . }}
+    namespace: {{ .Release.Namespace }}

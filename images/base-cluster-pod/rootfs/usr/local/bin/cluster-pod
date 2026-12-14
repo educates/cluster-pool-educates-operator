@@ -1,0 +1,229 @@
+#!/bin/bash
+
+# The entrypoint of a cluster pod, which keeps the cluster pod image
+# contract, docs/cluster-pod-image-contract.md. In order, it enters a cgroup
+# namespace of its own, so that Docker's containers stay in the pod's
+# cgroup; has the kernel kill one process, not the whole pod, at the pod's
+# memory limit; starts Docker, listening on its port with TLS verified
+# against the CA it is given; loads the preloaded images; creates the kind
+# cluster from kind-config.yaml, its API server presenting a certificate
+# signed by the CA it is given and naming the pod's Service; runs the
+# install hooks of install.d/ with its own arguments; and writes the ready
+# marker. It then lives as long as Docker does. When a step fails it ends
+# with an error, naming the phase in the pod's termination message.
+#
+# What the pod is given, as environment variables, all required:
+#
+#   CLUSTER_POD_SERVICE_DNS_NAME  the DNS name of the pod's Service
+#   CLUSTER_POD_CLUSTER_NAME      the kind cluster's name
+#   CLUSTER_POD_DOCKER_PORT       Docker's TLS port
+#   CLUSTER_POD_API_SERVER_PORT   the kind API server's port
+#
+# and a Secret mounted at /etc/cluster-pod/certs holding docker-ca.pem,
+# docker-server-cert.pem, docker-server-key.pem, kind-ca.crt and
+# kind-ca.key. Docker's data root is /var/lib/docker, where the pod mounts
+# its emptyDir. CLUSTER_POD_KIND_NODE_IMAGE, CLUSTER_POD_DOCKER_BRIDGE_IP,
+# CLUSTER_POD_DOCKER_ADDRESS_POOL and CLUSTER_POD_DOCKER_MTU change the
+# defaults below.
+
+set -euo pipefail
+
+log() {
+    printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*"
+}
+
+# Records that a phase begins, in the log and, with the time in seconds
+# since the epoch, in $STATE_DIR/phases.
+current_phase=
+phase() {
+    current_phase=$1
+    printf '%s %s\n' "$1" "$EPOCHREALTIME" >> "$STATE_DIR/phases"
+    log "phase $1"
+}
+
+# When the container ends with an error, says in which phase, in the log
+# and in the termination message the pod's status shows.
+on_exit() {
+    local status=$? message
+    [ "$status" != 0 ] || return 0
+    if [ -n "$current_phase" ]; then
+        message="The cluster pod failed in phase $current_phase, with exit code $status."
+    else
+        message="The cluster pod failed before its first phase, with exit code $status."
+    fi
+    log "$message" >&2
+    printf '%s\n' "$message" > /dev/termination-log 2> /dev/null || :
+}
+trap on_exit EXIT
+
+SERVICE_DNS_NAME=${CLUSTER_POD_SERVICE_DNS_NAME:?must be the DNS name of the pod Service}
+CLUSTER_NAME=${CLUSTER_POD_CLUSTER_NAME:?must be the kind cluster name}
+DOCKER_PORT=${CLUSTER_POD_DOCKER_PORT:?must be the Docker port}
+API_SERVER_PORT=${CLUSTER_POD_API_SERVER_PORT:?must be the API server port}
+CERTS_DIR=/etc/cluster-pod/certs
+
+# Docker's own networks, away from those the pod must still reach: Docker
+# Desktop's bridge, 172.17.0.0/16, and the kind network of the Educates
+# local cluster, 172.18.0.0/16, where its registry and mirrors are; and the
+# Service and pod ranges, 10.96.0.0/16 and 10.244.0.0/16, of both the outer
+# cluster and the kind cluster. The MTU is the one Educates gives a session's
+# Docker.
+DOCKER_BRIDGE_IP=${CLUSTER_POD_DOCKER_BRIDGE_IP:-10.219.0.1/24}
+DOCKER_ADDRESS_POOL=${CLUSTER_POD_DOCKER_ADDRESS_POOL:-base=10.220.0.0/16,size=24}
+DOCKER_MTU=${CLUSTER_POD_DOCKER_MTU:-1400}
+
+KIND_NODE_IMAGE=${CLUSTER_POD_KIND_NODE_IMAGE:-docker.io/kindest/node:v1.35.0}
+
+LIB_DIR=/usr/local/lib/cluster-pod
+PRELOAD_DIR=/opt/cluster-pod/preload
+STATE_DIR=/run/cluster-pod
+WORK_DIR=/var/lib/cluster-pod
+READY_MARKER=$STATE_DIR/ready
+DOCKERD_LOG=/var/log/dockerd.log
+
+export KUBECONFIG=$STATE_DIR/kubeconfig
+
+if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
+    log "The node runs cgroup v1: a cluster pod needs cgroup v2." >&2
+    exit 1
+fi
+
+# containerd gives a container a cgroup namespace of its own only when it
+# isn't privileged, so this one sees the node's whole cgroup hierarchy, and
+# Docker would put its containers in /docker at the node's root, where the
+# kubelet neither counts nor limits them. In a cgroup namespace rooted at the
+# container's own cgroup, with cgroup2 mounted again, the container's cgroup
+# is the root Docker sees, and its containers go under it. dind, below, then
+# moves this container's processes into a child cgroup, init, and enables
+# the controllers for Docker's.
+if [ "$(cat /proc/self/cgroup)" != "0::/" ]; then
+    log "Entering a cgroup namespace rooted at the container's cgroup, $(cut -d: -f3- /proc/self/cgroup)."
+    CLUSTER_POD_REMOUNT_CGROUP=1 exec unshare --cgroup --mount -- "$0" "$@"
+fi
+if [ "${CLUSTER_POD_REMOUNT_CGROUP:-}" = 1 ]; then
+    umount --lazy /sys/fs/cgroup
+    mount -t cgroup2 cgroup2 /sys/fs/cgroup
+fi
+
+# The kubelet sets memory.oom.group on a container's cgroup, so that when the
+# pod reaches its memory limit the kernel kills every process in it: here the
+# whole cluster, for one workload too many. A cluster pod is a node of its
+# own, whose kubelet restarts what the kernel kills, so the pod lets the
+# kernel kill the one process it picks, and takes its own processes, Docker's
+# among them, off the kernel's list. Docker gives its containers' processes
+# a score of their own. The values go without a trailing newline, which
+# Docker Desktop's kernel answers with EINVAL.
+printf %s 0 > /sys/fs/cgroup/memory.oom.group
+printf %s -999 > /proc/1/oom_score_adj
+printf %s -999 > /proc/self/oom_score_adj
+
+mkdir -p "$STATE_DIR" "$WORK_DIR"
+rm -f "$READY_MARKER" "$STATE_DIR/phases"
+phase start
+
+phase docker
+dind dockerd \
+    --host=unix:///var/run/docker.sock \
+    --host="tcp://0.0.0.0:$DOCKER_PORT" \
+    --tlsverify \
+    --tlscacert="$CERTS_DIR/docker-ca.pem" \
+    --tlscert="$CERTS_DIR/docker-server-cert.pem" \
+    --tlskey="$CERTS_DIR/docker-server-key.pem" \
+    --data-root=/var/lib/docker \
+    --mtu="$DOCKER_MTU" \
+    --bip="$DOCKER_BRIDGE_IP" \
+    --default-address-pool="$DOCKER_ADDRESS_POOL" \
+    > "$DOCKERD_LOG" 2>&1 &
+DOCKERD_PID=$!
+
+stopping=
+trap 'stopping=1; log "Stopping Docker."; kill -TERM "$DOCKERD_PID" 2> /dev/null || :' TERM INT
+
+until docker version > /dev/null 2>&1; do
+    if ! kill -0 "$DOCKERD_PID" 2> /dev/null; then
+        log "Docker stopped as it started. Its log:" >&2
+        cat "$DOCKERD_LOG" >&2
+        exit 1
+    fi
+    sleep 0.2
+done
+log "Docker $(docker version --format '{{.Server.Version}}') answers, its cgroup driver" \
+    "$(docker info --format '{{.CgroupDriver}}'), cgroup v$(docker info --format '{{.CgroupVersion}}')," \
+    "dockerd in $(cut -d: -f3- "/proc/$DOCKERD_PID/cgroup") of the container's cgroup."
+
+phase load-images
+for archive in "$PRELOAD_DIR"/docker/*.tar; do
+    [ -f "$archive" ] || continue
+    docker load --quiet --input "$archive" > /dev/null
+done
+
+# kubeadm keeps a CA it finds in /etc/kubernetes/pki rather than generating
+# one, so the first node mounts the given CA there. The API server listens
+# on the pod's interfaces, on its port, with the Service's DNS name in its
+# certificate: a merge patch, which matches ClusterConfiguration whatever
+# kubeadm API version kind renders, applied after the image's own patches.
+phase create-cluster
+mkdir -p "$WORK_DIR/kind-pki"
+install -m 0644 "$CERTS_DIR/kind-ca.crt" "$WORK_DIR/kind-pki/ca.crt"
+install -m 0600 "$CERTS_DIR/kind-ca.key" "$WORK_DIR/kind-pki/ca.key"
+if [ "$(yq '.nodes[0].role' "$LIB_DIR/kind-config.yaml")" != control-plane ]; then
+    log "The first node of $LIB_DIR/kind-config.yaml must be a control plane." >&2
+    exit 1
+fi
+CLUSTER_NAME=$CLUSTER_NAME API_SERVER_PORT=$API_SERVER_PORT PKI_DIR=$WORK_DIR/kind-pki \
+SANS_PATCH="kind: ClusterConfiguration
+apiServer:
+  certSANs:
+  - localhost
+  - 127.0.0.1
+  - $SERVICE_DNS_NAME
+" yq '
+    .name = strenv(CLUSTER_NAME)
+    | .networking.apiServerAddress = "0.0.0.0"
+    | .networking.apiServerPort = env(API_SERVER_PORT)
+    | .kubeadmConfigPatches += [strenv(SANS_PATCH)]
+    | .nodes[0].extraMounts += [
+        {"hostPath": strenv(PKI_DIR) + "/ca.crt", "containerPath": "/etc/kubernetes/pki/ca.crt", "readOnly": true},
+        {"hostPath": strenv(PKI_DIR) + "/ca.key", "containerPath": "/etc/kubernetes/pki/ca.key", "readOnly": true}
+      ]
+' "$LIB_DIR/kind-config.yaml" > "$WORK_DIR/kind-config.yaml"
+kind create cluster --config "$WORK_DIR/kind-config.yaml" --image "$KIND_NODE_IMAGE" --wait 5m
+kubectl config set-cluster "kind-$CLUSTER_NAME" --server="https://127.0.0.1:$API_SERVER_PORT" > /dev/null
+
+# The claimant's kubeconfig names the Service's DNS name and trusts the
+# given CA alone, so a cluster whose API server presents anything else is a
+# failure, whatever kind configuration made it.
+if ! openssl s_client -connect "127.0.0.1:$API_SERVER_PORT" -servername "$SERVICE_DNS_NAME" \
+        -CAfile "$WORK_DIR/kind-pki/ca.crt" -verify_hostname "$SERVICE_DNS_NAME" -verify_return_error \
+        < /dev/null > "$WORK_DIR/api-server-tls.log" 2>&1; then
+    log "The API server's certificate doesn't verify against the given CA for $SERVICE_DNS_NAME:" >&2
+    cat "$WORK_DIR/api-server-tls.log" >&2
+    exit 1
+fi
+log "The API server presents a certificate for $SERVICE_DNS_NAME signed by the given CA."
+
+# The install hook: each file of install.d/, in name order, run with the
+# container's arguments and the pod's environment, where KUBECONFIG names
+# the kind cluster's. The base image has none; an image built on it installs
+# its kind of cluster here. A file that isn't executable is a mistake, not a
+# step to skip.
+for hook in "$LIB_DIR"/install.d/*; do
+    [ -e "$hook" ] || continue
+    if [ ! -f "$hook" ] || [ ! -x "$hook" ]; then
+        log "The install hook $hook isn't an executable file." >&2
+        exit 1
+    fi
+    phase "install-$(basename "$hook")"
+    "$hook" "$@"
+done
+
+phase ready
+touch "$READY_MARKER"
+while kill -0 "$DOCKERD_PID" 2> /dev/null; do
+    wait "$DOCKERD_PID" || :
+done
+if [ -z "$stopping" ]; then
+    log "Docker stopped. The end of its log:" >&2
+    tail -n 50 "$DOCKERD_LOG" >&2
+    exit 1
+fi

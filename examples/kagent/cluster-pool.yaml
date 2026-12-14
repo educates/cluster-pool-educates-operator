@@ -1,0 +1,63 @@
+# The kagent pool for the six labs of the Solo.io Site's kagent Course,
+# sized as the checkpoint set: one warm cluster pod, two at most.
+#
+# The kagent cluster pod image lives in the repository
+# educates/educates-cluster-pod-images, which publishes it at
+# ghcr.io/educates/educates-cluster-pod-images/kagent, :main until its
+# first release. For local work, name instead a build of it pushed to the
+# local cluster's registry on localhost:5001.
+#
+# The cluster pods install kagent with the Site's workshop key, which the
+# pool reads from the Secret llm-workshop-key in the cluster pods'
+# namespace, and reach the model through the Site's LLM gateway on the
+# cluster's ingress domain. Apply it with that domain substituted:
+#
+#   INGRESS_DOMAIN=default.educates.test envsubst '${INGRESS_DOMAIN}' \
+#     < examples/kagent/cluster-pool.yaml | kubectl apply --filename -
+apiVersion: clusterpool.operators.educates.dev/v1alpha1
+kind: ClusterPool
+metadata:
+  name: kagent
+spec:
+  warm: 1
+  maximum: 2
+  startupTimeout: 5m
+  template:
+    image: ghcr.io/educates/educates-cluster-pod-images/kagent:main
+    imagePullPolicy: Always
+    env:
+      - name: OPENAI_API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: llm-workshop-key
+            key: WORKSHOP_LLM_KEY
+      - name: KAGENT_VALUES
+        value: |
+          providers:
+            default: openAI
+            openAI:
+              provider: OpenAI
+              model: workshop-model
+              config:
+                baseUrl: http://llm-gateway.${INGRESS_DOMAIN}/v1
+    resources:
+      requests:
+        cpu: "1"
+        memory: 3328Mi
+      limits:
+        cpu: "4"
+        memory: 6Gi
+    dockerStorage:
+      sizeLimit: 12Gi
+  claimAuthorization:
+    namespaceSelector:
+      matchExpressions:
+        - key: training.educates.dev/workshop.name
+          operator: In
+          values:
+            - lab-a01-kagent-getting-started
+            - lab-a02-operations-agent
+            - lab-a03-agent-skills
+            - lab-b01-kmcp-servers
+            - lab-b02-agent-mcp-tools
+            - lab-c01-agents-over-a2a

@@ -1,0 +1,317 @@
+# The release.
+#
+# Pushes to main publish the operator image and the base cluster pod image
+# as :main, so current code can be tried without cutting a tag. A v1.2.3 tag
+# publishes both images as v1.2.3 and :latest, the Helm chart as an OCI
+# artefact at 1.2.3, and a GitHub Release carrying the chart. The operator
+# and the base image share the version, as they share the cluster pod image
+# contract.
+#
+# The images of the kinds of cluster, kagent's among them, are published
+# from educates/educates-cluster-pod-images, so nothing here builds
+# them.
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+# Deliberately no cancel-in-progress: cancelling half of a publish leaves an
+# image pushed with no release, or a release with no chart.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  # Lowercased at use: GHCR rejects an uppercase path, and GitHub owners may
+  # contain capitals.
+  REGISTRY: ghcr.io
+
+jobs:
+  # A tag can be pushed to any commit, including one CI never saw. Re-running
+  # the gate costs a few minutes; publishing an unverified artefact costs a
+  # retraction.
+  gate:
+    name: make ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: v4.3.3
+
+      - name: Cache tools
+        uses: actions/cache@v4
+        with:
+          path: bin
+          key: ${{ runner.os }}-tools-${{ hashFiles('Makefile', 'go.mod') }}
+          restore-keys: ${{ runner.os }}-tools-
+
+      - run: make ci
+
+  # The names and the version every publishing job uses, derived once.
+  names:
+    name: Derive names and version
+    runs-on: ubuntu-latest
+    outputs:
+      owner: ${{ steps.vars.outputs.owner }}
+      operator_image: ${{ steps.vars.outputs.operator_image }}
+      base_image: ${{ steps.vars.outputs.base_image }}
+      charts: ${{ steps.vars.outputs.charts }}
+      release: ${{ steps.vars.outputs.release }}
+      version: ${{ steps.vars.outputs.version }}
+      chart_version: ${{ steps.vars.outputs.chart_version }}
+    steps:
+      - id: vars
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+            release=true
+            version="${tag}"
+            # Chart versions are semver and reject a leading v.
+            chart_version="${tag#v}"
+          else
+            release=false
+            version=main
+            chart_version=
+          fi
+
+          {
+            echo "owner=${owner}"
+            echo "operator_image=${REGISTRY}/${owner}/cluster-pool-educates-operator"
+            echo "base_image=${REGISTRY}/${owner}/cluster-pool-educates-operator/base-cluster-pod"
+            echo "charts=oci://${REGISTRY}/${owner}/charts"
+            echo "release=${release}"
+            echo "version=${version}"
+            echo "chart_version=${chart_version}"
+          } >>"${GITHUB_OUTPUT}"
+
+  operator:
+    name: Publish the operator image
+    needs: [gate, names]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+    env:
+      IMAGE: ${{ needs.names.outputs.operator_image }}
+      VERSION: ${{ needs.names.outputs.version }}
+      RELEASE: ${{ needs.names.outputs.release }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # linux/amd64 and linux/arm64 as one manifest list. The Dockerfile pins
+      # its builder to $BUILDPLATFORM and cross-compiles with GOOS/GOARCH, so
+      # neither architecture is built under emulation.
+      - name: Build and push the multiarch image
+        run: make docker-buildx TARGET_PLATFORMS=linux/amd64,linux/arm64 IMG="${IMAGE}:${VERSION}"
+
+      # :latest names the release's manifest list itself, copied in the
+      # registry rather than built again.
+      - name: Tag the release as latest
+        if: env.RELEASE == 'true'
+        run: docker buildx imagetools create --tag "${IMAGE}:latest" "${IMAGE}:${VERSION}"
+
+      - name: Confirm both architectures are present
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "${IMAGE}:${VERSION}"
+          platforms="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' \
+            | jq -r '[.manifests[] | select(.platform.architecture != "unknown") | .platform.os + "/" + .platform.architecture] | unique | join(",")')"
+          [[ "${platforms}" == "linux/amd64,linux/arm64" ]] \
+            || { echo "::error::${IMAGE}:${VERSION} holds ${platforms}, not linux/amd64,linux/arm64"; exit 1; }
+
+  # Each platform on a runner of its own architecture, with no QEMU: the
+  # image downloads kind and kubectl for its architecture and preloads the
+  # kind node image of its platform, so a cross build would run those steps
+  # under emulation. build.sh pulls and saves the preload on each runner,
+  # and pushes the image by its digest alone; base-cluster-pod-manifest
+  # merges the digests and tags the manifest list.
+  base-cluster-pod:
+    name: Build the base cluster pod image (${{ matrix.arch }})
+    needs: [gate, names]
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+    steps:
+      - uses: actions/checkout@v5
+
+      # build.sh saves the preloaded images with docker save --platform,
+      # which keeps an image's index only with the containerd image store,
+      # the store local work uses.
+      - uses: docker/setup-docker-action@v5
+        with:
+          daemon-config: |
+            {
+              "features": {
+                "containerd-snapshotter": true
+              }
+            }
+
+      # A docker-container builder, which build.sh's PUSH=digest needs.
+      - uses: docker/setup-buildx-action@v3
+        id: buildx
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/digests"
+          images/base-cluster-pod/build.sh
+        env:
+          IMAGE: ${{ needs.names.outputs.base_image }}
+          TARGET_PLATFORMS: linux/${{ matrix.arch }}
+          BUILDER: ${{ steps.buildx.outputs.name }}
+          PUSH: digest
+          DIGEST_FILE: ${{ runner.temp }}/digests/${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: base-cluster-pod-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  base-cluster-pod-manifest:
+    name: Publish the base cluster pod image
+    needs: [names, base-cluster-pod]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+    env:
+      IMAGE: ${{ needs.names.outputs.base_image }}
+      VERSION: ${{ needs.names.outputs.version }}
+      RELEASE: ${{ needs.names.outputs.release }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: base-cluster-pod-digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # One manifest list of both platforms' images, tagged as the version
+      # and, for a release, :latest.
+      - name: Merge the digests into one manifest list
+        run: |
+          set -euo pipefail
+          tags=(--tag "${IMAGE}:${VERSION}")
+          if [[ "${RELEASE}" == "true" ]]; then
+            tags+=(--tag "${IMAGE}:latest")
+          fi
+          sources=()
+          for file in "${RUNNER_TEMP}"/digests/*; do
+            sources+=("${IMAGE}@$(cat "${file}")")
+          done
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+
+      - name: Confirm both architectures are present
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "${IMAGE}:${VERSION}"
+          platforms="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' \
+            | jq -r '[.manifests[] | select(.platform.architecture != "unknown") | .platform.os + "/" + .platform.architecture] | unique | join(",")')"
+          [[ "${platforms}" == "linux/amd64,linux/arm64" ]] \
+            || { echo "::error::${IMAGE}:${VERSION} holds ${platforms}, not linux/amd64,linux/arm64"; exit 1; }
+
+  # Only tags produce a chart and a GitHub Release: a chart version is
+  # semver, and "main" is not. They follow both images, so a release never
+  # names an image that is not there.
+  chart:
+    name: Publish the chart and the GitHub Release
+    if: needs.names.outputs.release == 'true'
+    needs: [names, operator, base-cluster-pod-manifest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub Release
+      packages: write # push the chart to GHCR
+    env:
+      OPERATOR_IMAGE: ${{ needs.names.outputs.operator_image }}
+      CHARTS: ${{ needs.names.outputs.charts }}
+      VERSION: ${{ needs.names.outputs.version }}
+      CHART_VERSION: ${{ needs.names.outputs.chart_version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: v4.3.3
+
+      - name: Package and push the chart
+        run: |
+          set -euo pipefail
+          chart=charts/cluster-pool-educates-operator
+
+          # The chart's image defaults to the repository's owner's published
+          # image. A release built under another owner must name the image it
+          # pushed, or the chart installs an image that is not there. Stamped
+          # here rather than committed, so the working tree keeps the
+          # published identity, and by line, so the values keep their layout.
+          sed -i "s|^  repository: ghcr\.io/educates/cluster-pool-educates-operator\$|  repository: ${OPERATOR_IMAGE}|" \
+            "${chart}/values.yaml"
+          [[ "$(yq '.image.repository' "${chart}/values.yaml")" == "${OPERATOR_IMAGE}" ]] \
+            || { echo "::error::could not name ${OPERATOR_IMAGE} in ${chart}/values.yaml"; exit 1; }
+
+          # Version and appVersion likewise: the repository carries the
+          # development value, 0.1.0, and a release carries its tag's. The
+          # appVersion is the tag itself, the operator image's tag, which the
+          # chart runs when image.tag is empty.
+          helm package "${chart}" \
+            --version "${CHART_VERSION}" \
+            --app-version "${VERSION}" \
+            --destination dist
+
+          helm registry login "${REGISTRY}" --username "${GITHUB_ACTOR}" --password-stdin <<<"${GITHUB_TOKEN}"
+          helm push "dist/cluster-pool-educates-operator-${CHART_VERSION}.tgz" "${CHARTS}"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*.tgz
+          fail_on_unmatched_files: true

@@ -1,0 +1,36 @@
+image:
+  # -- The operator image's repository, without a tag: the image GitHub
+  # Actions publish. A local build, pushed to the local cluster's registry
+  # with `make docker-build docker-push`, names its own.
+  repository: ghcr.io/educates/cluster-pool-educates-operator
+  # -- The operator image's tag. Empty means the chart's appVersion, the
+  # release the chart was packaged for.
+  tag: ""
+  # -- The pull policy. Empty derives it: Always for a tag that moves,
+  # latest or main, IfNotPresent for any other.
+  pullPolicy: ""
+
+imagePullSecrets: []
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+clusterPods:
+  # -- The namespace the cluster pods run in. The chart creates it, labelled
+  # `pod-security.kubernetes.io/enforce: privileged`, since every cluster pod
+  # is privileged. It must differ from the release's namespace, so the
+  # privileged surface stays apart from the operator.
+  namespace: cluster-pool-pods
+  # -- How often the operator sweeps the cluster pods' namespace, deleting
+  # each claimed cluster pod whose cluster claim is gone, as a claim deleted
+  # without its release leaves one. A Go duration.
+  sweepInterval: 1m
+
+clusterClaims:
+  # -- How long a cluster claim being deleted waits, at most, for its
+  # release to delete its cluster pod. Past it the claim goes anyway, so a
+  # session's namespace never waits longer, and the sweep deletes a cluster
+  # pod left behind. A Go duration.
+  releaseTimeout: 2m

@@ -1,0 +1,25 @@
+{{- /*
+Lets Educates' session manager create, read and delete ClusterClaims. A
+Workshop declares its claim in session.objects, and the session manager
+creates session objects as itself, so without this grant no session of a
+Workshop that claims a cluster could start. The read verbs also let a
+Workshop grant its session a Role over its own claim, which Kubernetes
+allows only a grantor that already holds them.
+
+Educates' session manager ClusterRole aggregates every ClusterRole labelled
+rbac.educates.dev/extends-workshop-permissions: "true", so this one needs no
+binding of its own, and on a cluster without Educates it grants nothing.
+The grant is on claims alone: the session manager gets no say over pools,
+cluster pods or the Secrets the operator writes.
+*/ -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "cluster-pool-educates-operator.fullname" . }}-educates-session-manager
+  labels:
+    {{- include "cluster-pool-educates-operator.labels" . | nindent 4 }}
+    rbac.educates.dev/extends-workshop-permissions: "true"
+rules:
+  - apiGroups: ["clusterpool.operators.educates.dev"]
+    resources: ["clusterclaims"]
+    verbs: ["create", "delete", "get", "list", "watch"]

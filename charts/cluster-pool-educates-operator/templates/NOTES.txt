@@ -1,0 +1,8 @@
+{{ .Chart.Name }} {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+Its cluster pods run in namespace {{ include "cluster-pool-educates-operator.clusterPodNamespace" . }}, which
+enforces the privileged Pod Security level.
+
+Check that the operator holds its leader election Lease:
+
+    kubectl get lease clusterpool.operators.educates.dev --namespace {{ .Release.Namespace }}

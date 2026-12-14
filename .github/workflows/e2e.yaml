@@ -1,0 +1,89 @@
+# The kind end-to-end job.
+#
+# Not on pull requests: it builds the operator and base cluster pod images,
+# stands up a kind cluster and runs cluster pods in it, which is minutes
+# rather than seconds. On main and on tags, where a regression would
+# otherwise reach a release.
+#
+# It checks on a real cluster what envtest cannot: a session's pod using its
+# claimed cluster pod's kind cluster and Docker over TLS, the cluster pod's
+# NetworkPolicy refusing a pod without the session's label, a claim going
+# with its session's namespace, and the sweep.
+name: E2E
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    name: make e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: v4.3.3
+
+      # The base image's build.sh saves its preloaded images with docker save
+      # --platform, which keeps an image's index only with the containerd
+      # image store, the store local work uses.
+      - uses: docker/setup-docker-action@v5
+        with:
+          daemon-config: |
+            {
+              "features": {
+                "containerd-snapshotter": true
+              }
+            }
+
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.33.0
+          # The Makefile creates the cluster, so this action is here only to
+          # provide the kind binary.
+          install_only: true
+
+      # The cluster stays when the suite ends, passed or failed, so that the
+      # step below can show a failure's state; the last step deletes it.
+      - run: make e2e E2E_KEEP_CLUSTER=1
+
+      # Diagnostics for a failure that will not reproduce locally. Runs only on
+      # failure, so a green build stays quiet.
+      - name: Dump cluster state
+        if: failure()
+        env:
+          # The kubeconfig make e2e writes, of the e2e cluster alone.
+          KUBECONFIG: bin/e2e/kubeconfig
+        run: |
+          kubectl get clusterpools,clusterclaims --all-namespaces --output wide || true
+          kubectl describe clusterpools || true
+          kubectl get pods,services,networkpolicies --namespace cluster-pool-pods --output wide || true
+          kubectl get events --all-namespaces --sort-by .lastTimestamp || true
+          kubectl logs --namespace cluster-pool-system \
+            --selector app.kubernetes.io/instance=cluster-pool --tail 300 || true
+          for pod in $(kubectl get pods --namespace cluster-pool-pods --output name); do
+            echo "--- ${pod}"
+            kubectl logs --namespace cluster-pool-pods "${pod}" --tail 100 || true
+          done
+
+      - name: Delete the cluster
+        if: always()
+        run: make e2e-cluster-delete
