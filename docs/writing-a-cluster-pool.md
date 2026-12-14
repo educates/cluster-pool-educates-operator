@@ -61,10 +61,13 @@ session that comes next finds one ready rather than waiting for a cluster
 to be created.
 
 `maximum` is the hard cap on the pool's cluster pods, claimed and
-unclaimed together. It is never below `warm`: the API server refuses a
-pool whose maximum is below its warm count, and a change that would make
-it so. When claimed pods fill so much of the maximum that the pool cannot
-keep its warm count, it keeps what fits and starts no more.
+unclaimed together. A cluster pod being deleted still runs until its
+containers stop, so it counts toward the maximum until it is gone: a pod
+that replaces it starts only then. The maximum is never below `warm`: the
+API server refuses a pool whose maximum is below its warm count, and a
+change that would make it so. When claimed pods, and pods being deleted,
+fill so much of the maximum that the pool cannot keep its warm count, it
+keeps what fits and starts no more.
 
 A claim that finds no unclaimed pod gets a new one while the pool is
 below its maximum, and otherwise waits with `PoolFull` until a pod frees.
@@ -361,9 +364,9 @@ base   1      0          1         2         True    3h
 
 The `Ready` condition is `True` when every pod of the warm count is warm.
 Otherwise its reason says why: `Starting` while some are still starting,
-or `AtMaximum` when claimed pods fill so much of the maximum that the pool
-cannot keep its warm count. A pool often at `AtMaximum` is too small for
-its demand.
+or `AtMaximum` when claimed pods, and pods being deleted, fill so much of
+the maximum that the pool cannot keep its warm count. A pool often at
+`AtMaximum` is too small for its demand.
 
 The pool's events follow its cluster pods, one for each pod created,
 ready, failed or deleted, `ClusterPodCreated`, `ClusterPodReady`,

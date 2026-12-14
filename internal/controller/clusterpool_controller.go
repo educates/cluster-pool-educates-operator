@@ -53,7 +53,7 @@ func (r *ClusterPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, nil
 	}
 
-	pods, err := r.pods.ofPool(ctx, pool)
+	pods, deleting, err := r.pods.ofPool(ctx, pool)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -72,7 +72,7 @@ func (r *ClusterPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 
 	// Enough new pods to keep the warm count unclaimed. Creating one stops
-	// at the pool's maximum, claimed and unclaimed together.
+	// at the pool's maximum, claimed, unclaimed and being deleted together.
 	unclaimed := int32(len(pods)) - countClaimed(pods)
 	for range pool.Spec.Warm - unclaimed {
 		pod, err := r.pods.create(ctx, pool, nil)
@@ -86,15 +86,16 @@ func (r *ClusterPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		pods = append(pods, *pod)
 	}
 
-	if err := r.updateStatus(ctx, pool, pods); err != nil {
+	if err := r.updateStatus(ctx, pool, pods, deleting); err != nil {
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{RequeueAfter: untilTimeout}, nil
 }
 
 // updateStatus writes a pool's counts of its cluster pods, and its Ready
-// condition.
-func (r *ClusterPoolReconciler) updateStatus(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool, pods []corev1.Pod) error {
+// condition, which also counts the pods being deleted.
+func (r *ClusterPoolReconciler) updateStatus(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool,
+	pods []corev1.Pod, deleting int32) error {
 	original := pool.DeepCopy()
 
 	status := &pool.Status
@@ -110,7 +111,7 @@ func (r *ClusterPoolReconciler) updateStatus(ctx context.Context, pool *clusterp
 		}
 	}
 	status.ObservedGeneration = pool.Generation
-	meta.SetStatusCondition(&status.Conditions, readyCondition(pool))
+	meta.SetStatusCondition(&status.Conditions, readyCondition(pool, deleting))
 
 	if equality.Semantic.DeepEqual(original.Status, pool.Status) {
 		return nil
@@ -121,10 +122,11 @@ func (r *ClusterPoolReconciler) updateStatus(ctx context.Context, pool *clusterp
 	return nil
 }
 
-// readyCondition returns a pool's Ready condition, from its counts: True
-// when it has its warm count of warm pods, and otherwise saying whether
-// they are starting or its maximum leaves no room for them.
-func readyCondition(pool *clusterpoolv1alpha1.ClusterPool) metav1.Condition {
+// readyCondition returns a pool's Ready condition, from its counts and the
+// number of its cluster pods being deleted: True when it has its warm count
+// of warm pods, and otherwise saying whether they are starting or its
+// maximum leaves no room for them.
+func readyCondition(pool *clusterpoolv1alpha1.ClusterPool, deleting int32) metav1.Condition {
 	spec, status := pool.Spec, pool.Status
 	condition := metav1.Condition{
 		Type:               clusterpoolv1alpha1.ConditionReady,
@@ -138,9 +140,12 @@ func readyCondition(pool *clusterpoolv1alpha1.ClusterPool) metav1.Condition {
 	case status.WarmPods+status.StartingPods < spec.Warm:
 		condition.Status = metav1.ConditionFalse
 		condition.Reason = clusterpoolv1alpha1.ReasonAtMaximum
-		condition.Message = fmt.Sprintf(
-			"%d cluster pods are claimed, so the maximum of %d leaves room for %d of the %d warm.",
-			status.ClaimedPods, spec.Maximum, max(spec.Maximum-status.ClaimedPods, 0), spec.Warm)
+		taken := fmt.Sprintf("%d cluster pods are claimed", status.ClaimedPods)
+		if deleting > 0 {
+			taken += fmt.Sprintf(" and %d being deleted", deleting)
+		}
+		condition.Message = fmt.Sprintf("%s, so the maximum of %d leaves room for %d of the %d warm.",
+			taken, spec.Maximum, max(spec.Maximum-status.ClaimedPods-deleting, 0), spec.Warm)
 	default:
 		condition.Status = metav1.ConditionFalse
 		condition.Reason = clusterpoolv1alpha1.ReasonStarting

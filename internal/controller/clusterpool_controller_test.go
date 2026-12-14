@@ -2,6 +2,7 @@ package controller
 
 import (
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -158,6 +159,37 @@ var _ = Describe("ClusterPool", func() {
 				HaveLen(2),
 				ContainElement(pods[1].Name),
 				Not(ContainElement(pods[0].Name)),
+			))
+		})
+
+		It("counts a cluster pod being deleted toward its maximum, and replaces it only once it is gone", func() {
+			pool := newPool("terminating", 1, 1)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			terminating := eventuallyClusterPods(pool, 1)[0]
+
+			// Something holds the deleted pod, as the kubelet does while the
+			// pod's containers stop, so it stays, being deleted.
+			hold(&terminating)
+			DeferCleanup(unhold, &terminating)
+			Expect(k8sClient.Delete(ctx, &terminating)).To(Succeed())
+
+			Consistently(func() []string {
+				return podNames(clusterPodsOf(pool))
+			}, 2*time.Second, pollInterval).Should(Equal([]string{terminating.Name}),
+				"no pod starts while the one being deleted fills the maximum")
+			Eventually(func(g Gomega) {
+				ready := poolReady(g, pool.Name)
+				g.Expect(ready.Reason).To(Equal("AtMaximum"))
+				g.Expect(ready.Message).To(Equal(
+					"0 cluster pods are claimed and 1 being deleted, so the maximum of 1 leaves room for 0 of the 1 warm."))
+			}, pollTimeout, pollInterval).Should(Succeed())
+
+			unhold(&terminating)
+			Eventually(func() []string {
+				return podNames(clusterPodsOf(pool))
+			}, pollTimeout, pollInterval).Should(SatisfyAll(
+				HaveLen(1),
+				Not(ContainElement(terminating.Name)),
 			))
 		})
 

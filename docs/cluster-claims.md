@@ -104,12 +104,15 @@ nearest to ready:
 2. else the oldest unclaimed pod still starting, which is the furthest
    through its start;
 3. else a new cluster pod, when the pool's cluster pods, claimed and
-   unclaimed together, are fewer than its maximum.
+   unclaimed together, those being deleted included, are fewer than its
+   maximum.
 
 Otherwise the claim waits, `Pending`, with the reason `PoolFull`: the
-pool has no unclaimed pod and is at its maximum. The claim binds once a
-cluster pod frees, when another claim's goes, or once the pool's maximum
-is raised.
+pool has no unclaimed pod and is at its maximum. A cluster pod being
+deleted still runs until its containers stop, so it holds its place in
+the maximum until it is gone. The claim binds once a cluster pod frees,
+when another claim's goes and its release has deleted its cluster pod,
+or once the pool's maximum is raised.
 
 The binding is recorded on the cluster pod, as three labels naming the
 claim's namespace, name and UID:
@@ -236,7 +239,8 @@ claim goes when the session ends and Educates deletes that namespace. The
 claim's release then deletes its cluster pod, and with the pod everything
 made for it, its Service, NetworkPolicy and Secrets, which the pod owns.
 The claim's Secret goes with the claim. A cluster pod serves one session,
-so the pool starts a fresh one in its place, within its maximum.
+so the pool starts a fresh one in its place, within its maximum, once the
+deleted one is gone.
 
 The operator puts the finalizer `clusterpool.operators.educates.dev/release`
 on a claim before it binds it, so a claim being deleted waits for its

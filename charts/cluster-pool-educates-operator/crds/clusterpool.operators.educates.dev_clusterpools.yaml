@@ -131,7 +131,8 @@ spec:
               maximum:
                 description: |-
                   Maximum is the hard cap on the pool's cluster pods, claimed and
-                  unclaimed together. It is never below Warm.
+                  unclaimed together, those being deleted included until they are gone.
+                  It is never below Warm.
                 format: int32
                 minimum: 0
                 type: integer

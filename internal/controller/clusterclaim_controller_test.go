@@ -464,6 +464,43 @@ var _ = Describe("ClusterClaim", func() {
 				claimEvent{Type: corev1.EventTypeNormal, Reason: "Bound", ClusterPod: pod.Name}))
 		})
 
+		It("stays Pending with PoolFull while a released cluster pod fills its pool's maximum, and binds a new one once that pod is gone", func() {
+			pool := newPool("releasing", 0, 1)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			first := newClaim("lab-kagent-w01-s021", pool.Name)
+			Expect(k8sClient.Create(ctx, first)).To(Succeed())
+			released := eventuallyBoundClusterPod(first)
+
+			// The first session ends, and its claim's release deletes its
+			// cluster pod, which something holds as the kubelet does while
+			// the pod's containers stop.
+			hold(released)
+			DeferCleanup(unhold, released)
+			Expect(k8sClient.Delete(ctx, first)).To(Succeed())
+			Eventually(func(g Gomega) {
+				live := &corev1.Pod{}
+				g.Expect(k8sClient.Get(ctx, clientKey(released), live)).To(Succeed())
+				g.Expect(live.DeletionTimestamp).NotTo(BeNil())
+			}, pollTimeout, pollInterval).Should(Succeed())
+
+			waiting := newClaim("lab-kagent-w01-s022", pool.Name)
+			Expect(k8sClient.Create(ctx, waiting)).To(Succeed())
+
+			Eventually(func(g Gomega) {
+				g.Expect(meta.FindStatusCondition(getClaim(g, waiting).Status.Conditions, "Bound")).To(
+					HaveField("Reason", "PoolFull"))
+			}, pollTimeout, pollInterval).Should(Succeed())
+			Consistently(func() []string {
+				return podNames(clusterPodsOf(pool))
+			}, 2*time.Second, pollInterval).Should(Equal([]string{released.Name}),
+				"no pod starts while the released one fills the maximum")
+
+			unhold(released)
+			pod := eventuallyBoundClusterPod(waiting)
+			Expect(pod.Name).NotTo(Equal(released.Name))
+			consistentlyClusterPods(pool, 1)
+		})
+
 		It("stays Pending with PoolNotFound while its pool does not exist, and binds once it does", func() {
 			claim := newClaim("lab-kagent-w01-s006", "late")
 			Expect(k8sClient.Create(ctx, claim)).To(Succeed())

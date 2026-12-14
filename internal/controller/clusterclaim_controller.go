@@ -137,7 +137,7 @@ func (r *ClusterClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request
 // why.
 func (r *ClusterClaimReconciler) bind(ctx context.Context, claim *clusterpoolv1alpha1.ClusterClaim,
 	pool *clusterpoolv1alpha1.ClusterPool) (*corev1.Pod, *metav1.Condition, error) {
-	pods, err := r.pods.ofPool(ctx, pool)
+	pods, _, err := r.pods.ofPool(ctx, pool)
 	if err != nil {
 		return nil, nil, err
 	}

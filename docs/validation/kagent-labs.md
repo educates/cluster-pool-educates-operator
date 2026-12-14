@@ -165,7 +165,7 @@ kubectl --context "$CONTEXT" get pods --namespace cluster-pool-pods --watch \
 **Check: the pool keeps its warm count within its maximum.** One cluster
 pod starts and is ready in about two minutes, and the pool shows `WARM 1`,
 `MAXIMUM 2` and `READY True`. Throughout the run the pool never has more
-than two cluster pods besides those being deleted, and keeps one
+than two cluster pods, those being deleted included, and keeps one
 unclaimed, warm or starting, whenever its maximum leaves room for it.
 
 ## 3. The Site's Workshops claim a cluster
@@ -323,8 +323,8 @@ kubectl --context "$CONTEXT" describe clusterpool kagent
 ```
 
 Run the first lab's instructions, then end its session with
-`end-session.sh`. Once its cluster pod is being deleted, the third
-session's claim binds a new cluster pod, `Ready` about two minutes later,
+`end-session.sh`. Once its cluster pod is gone, the third session's
+claim binds a new cluster pod, `Ready` about two minutes later,
 and the session starts, up to two minutes after its Secret, the kubelet's
 back-off having grown while it waited. Its claim's events are one
 `PoolFull` warning, then `Bound` and `Ready`. Run the other two labs'
@@ -347,8 +347,9 @@ The claim goes with the session's namespace, with a `Released` event
 naming its cluster pod, and the cluster pod, its Service, NetworkPolicy
 and Secrets with it, in about 20 seconds. The pool's watch shows the
 claimed count drop. When the cluster pod freed was holding the pool at
-its maximum, the pool starts a new one, and two minutes later shows
-`WARM 1` and `READY True` again.
+its maximum, the pool starts a new one once it is gone, and two minutes
+later shows `WARM 1` and `READY True` again. The pods' watch never shows
+more than two cluster pods, those terminating included.
 
 ## Leaving the cluster
 

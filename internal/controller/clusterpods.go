@@ -39,16 +39,17 @@ type clusterPods struct {
 
 // create creates a cluster pod of a pool, with the given labels beside its
 // own, and the objects it needs. It creates nothing and returns nil when the
-// pool's cluster pods already number its maximum.
+// pool's cluster pods, those being deleted included, already number its
+// maximum.
 func (c *clusterPods) create(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool, labels map[string]string) (*corev1.Pod, error) {
 	c.creating.Lock()
 	defer c.creating.Unlock()
 
-	pods, err := c.ofPool(ctx, pool)
+	pods, deleting, err := c.ofPool(ctx, pool)
 	if err != nil {
 		return nil, err
 	}
-	if int32(len(pods)) >= pool.Spec.Maximum {
+	if int32(len(pods))+deleting >= pool.Spec.Maximum {
 		return nil, nil
 	}
 
@@ -118,24 +119,30 @@ func (c *clusterPods) createIfMissing(ctx context.Context, obj client.Object) er
 	return nil
 }
 
-// ofPool lists a pool's cluster pods that are not being deleted.
-func (c *clusterPods) ofPool(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool) ([]corev1.Pod, error) {
+// ofPool lists a pool's cluster pods that are not being deleted, and counts
+// those that are. A pod being deleted still runs until its containers stop,
+// so it still counts toward the pool's maximum until it is gone.
+func (c *clusterPods) ofPool(ctx context.Context, pool *clusterpoolv1alpha1.ClusterPool) ([]corev1.Pod, int32, error) {
 	list := &corev1.PodList{}
 	if err := c.apiReader.List(ctx, list,
 		client.InNamespace(c.namespace),
 		client.MatchingLabels{clusterpoolv1alpha1.LabelPool: pool.Name},
 	); err != nil {
-		return nil, fmt.Errorf("list the cluster pods: %w", err)
+		return nil, 0, fmt.Errorf("list the cluster pods: %w", err)
 	}
 	var pods []corev1.Pod
+	var deleting int32
 	for _, pod := range list.Items {
 		owner := metav1.GetControllerOf(&pod)
-		if owner == nil || owner.UID != pool.UID || !pod.DeletionTimestamp.IsZero() {
-			continue
+		switch {
+		case owner == nil || owner.UID != pool.UID:
+		case !pod.DeletionTimestamp.IsZero():
+			deleting++
+		default:
+			pods = append(pods, pod)
 		}
-		pods = append(pods, pod)
 	}
-	return pods, nil
+	return pods, deleting, nil
 }
 
 // boundTo returns the cluster pod bound to a claim, or nil when none is.

@@ -22,7 +22,8 @@ type ClusterPoolSpec struct {
 	Warm int32 `json:"warm"`
 
 	// Maximum is the hard cap on the pool's cluster pods, claimed and
-	// unclaimed together. It is never below Warm.
+	// unclaimed together, those being deleted included until they are gone.
+	// It is never below Warm.
 	// +kubebuilder:validation:Minimum=0
 	Maximum int32 `json:"maximum"`
 
@@ -166,8 +167,8 @@ const (
 	// ReasonStarting: pods of the warm count are still starting. On a
 	// claim's Ready condition, its cluster pod is.
 	ReasonStarting = "Starting"
-	// ReasonAtMaximum: claimed pods fill so much of the maximum that the
-	// pool cannot keep its warm count.
+	// ReasonAtMaximum: claimed pods, and pods being deleted, fill so much
+	// of the maximum that the pool cannot keep its warm count.
 	ReasonAtMaximum = "AtMaximum"
 )
 
