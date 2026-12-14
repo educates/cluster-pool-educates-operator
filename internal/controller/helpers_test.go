@@ -35,9 +35,11 @@ const (
 	pollTimeout  = 10 * time.Second
 	pollInterval = 100 * time.Millisecond
 
-	// testReleaseTimeout is the release timeout the specs run the operator
-	// with, short so that no spec waits out the chart's two minutes.
+	// testReleaseTimeout and testSweepInterval are the release timeout and
+	// the sweep's interval the specs run the operator with, short so that
+	// no spec waits out the chart's two minutes and one minute.
 	testReleaseTimeout = 4 * time.Second
+	testSweepInterval  = time.Second
 )
 
 // startManager runs the operator's controllers, as cmd/main.go wires them,
@@ -51,6 +53,7 @@ func startManager() (stop func()) {
 	options := Options{
 		ClusterPodNamespace: clusterPodNamespace,
 		ReleaseTimeout:      testReleaseTimeout,
+		SweepInterval:       testSweepInterval,
 	}
 	skipNameValidation := true
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{

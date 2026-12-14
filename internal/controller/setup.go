@@ -26,6 +26,10 @@ type Options struct {
 	// cluster pod to go before it goes anyway. Zero means
 	// DefaultReleaseTimeout.
 	ReleaseTimeout time.Duration
+
+	// SweepInterval is how often the sweep deletes the claimed cluster pods
+	// whose claim is gone. Zero means DefaultSweepInterval.
+	SweepInterval time.Duration
 }
 
 // CacheOptions returns the manager's cache options. The operator's grants
@@ -69,6 +73,12 @@ func SetupWithManager(mgr ctrl.Manager, options Options) error {
 		pods:           pods,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the cluster claim controller: %w", err)
+	}
+	if err := mgr.Add(&clusterPodSweep{
+		pods:     pods,
+		interval: cmp.Or(options.SweepInterval, DefaultSweepInterval),
+	}); err != nil {
+		return fmt.Errorf("set up the sweep of cluster pods: %w", err)
 	}
 	return nil
 }
