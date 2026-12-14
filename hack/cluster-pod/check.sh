@@ -10,14 +10,20 @@
 #
 # The cases:
 #
-#   ready   the pod becomes ready, and from another pod, given a client
-#           Secret shaped as a claim's, docker version over TLS and kubectl
-#           get nodes work
+#   ready   the pod becomes ready; from another pod, given a client Secret
+#           shaped as a claim's, docker version over TLS and kubectl get
+#           nodes work, and Docker refuses clients the given CA didn't
+#           sign; the kubelet counts the kind node's memory in the pod's;
+#           and at the pod's memory limit the kernel kills the process at
+#           fault, not the pod
+#   hooks   the install hooks run in order before the ready marker, with
+#           the pod's arguments, environment and the kind cluster's
+#           kubeconfig
 
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
-ALL_CASES=(ready)
+ALL_CASES=(ready hooks)
 
 failures=0
 current_pod=
@@ -45,7 +51,9 @@ begin() {
     current_pod=$1
     log "Case ${current_pod#check-}."
     kc delete pod "$current_pod" --ignore-not-found --wait=true > /dev/null 2>&1 || :
-    while kc get secret "$current_pod-certs" "$current_pod-client" > /dev/null 2>&1; do
+    while [ -n "$(kc get --ignore-not-found --output name \
+            "secret/$current_pod-certs" "secret/$current_pod-client" "secret/$current_pod-env" \
+            "configmap/$current_pod-hooks" "service/$current_pod" 2> /dev/null)" ]; do
         sleep 1
     done
     rm -rf "${CERTS_ROOT:?}/$current_pod"
@@ -218,6 +226,53 @@ check_refuses_strangers() {
     else
         fail "Docker refuses clients the given CA didn't sign: $(paste -sd '|' - <<< "$out")"
     fi
+}
+
+# The image's install hooks run in name order once the kind cluster exists
+# and before the ready marker, each given the pod's arguments and
+# environment, a pool's included, and the kind cluster's kubeconfig. Two
+# hooks of the check's own stand in for the image's.
+case_hooks() {
+    local work out expected
+    begin check-hooks
+    work=$(mktemp -d)
+    mkdir "$work/hooks"
+    cat > "$work/hooks/10-record" <<'EOF'
+#!/bin/sh
+set -eu
+{
+    printf 'args:'
+    for arg in "$@"; do printf ' [%s]' "$arg"; done
+    echo
+    echo "env: $CHECK_GREETING"
+    echo "nodes: $(kubectl get nodes --no-headers --output custom-columns=NAME:.metadata.name)"
+    if [ -e /run/cluster-pod/ready ]; then echo "ready marker: present"; else echo "ready marker: absent"; fi
+} >> /run/check-hook-record
+EOF
+    cat > "$work/hooks/20-record" <<'EOF'
+#!/bin/sh
+echo "then 20-record" >> /run/check-hook-record
+EOF
+    echo 'CHECK_GREETING=hello from the pool' > "$work/pool.env"
+    HOOKS_DIR=$work/hooks ENV_FILE=$work/pool.env runner create "$current_pod" "first argument" second
+    rm -rf "$work"
+    if ! runner wait "$current_pod"; then
+        fail "the pod with install hooks becomes ready"
+        end
+        return
+    fi
+    expected="args: [first argument] [second]
+env: hello from the pool
+nodes: $CLUSTER_NAME-control-plane
+ready marker: absent
+then 20-record"
+    out=$(kc exec "$current_pod" -- cat /run/check-hook-record 2>&1) || :
+    if [ "$out" = "$expected" ]; then
+        pass "the install hooks ran in order with the pod's arguments, environment and kubeconfig, before the ready marker: $(paste -sd '|' - <<< "$out")"
+    else
+        fail "the install hooks ran in order with the pod's arguments, environment and kubeconfig, before the ready marker: $(paste -sd '|' - <<< "$out")"
+    fi
+    end
 }
 
 cases=("$@")

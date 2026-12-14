@@ -6,7 +6,8 @@
 # starts Docker, listening on its port with TLS verified against the CA it is given;
 # loads the preloaded images; creates the kind cluster, whose API server
 # presents a certificate signed by the CA it is given and naming the pod's
-# Service; and writes the ready marker. It then lives as long as Docker does.
+# Service; runs the install hooks of install.d/ with its own arguments; and
+# writes the ready marker. It then lives as long as Docker does.
 #
 # What the pod is given, as environment variables, all required:
 #
@@ -166,6 +167,21 @@ apiServer:
 ' "$LIB_DIR/kind-config.yaml" > "$WORK_DIR/kind-config.yaml"
 kind create cluster --config "$WORK_DIR/kind-config.yaml" --image "$KIND_NODE_IMAGE" --wait 5m
 kubectl config set-cluster "kind-$CLUSTER_NAME" --server="https://127.0.0.1:$API_SERVER_PORT" > /dev/null
+
+# The install hook: each file of install.d/, in name order, run with the
+# container's arguments and the pod's environment, where KUBECONFIG names
+# the kind cluster's. The base image has none; an image built on it installs
+# its kind of cluster here. A file that isn't executable is a mistake, not a
+# step to skip.
+for hook in "$LIB_DIR"/install.d/*; do
+    [ -e "$hook" ] || continue
+    if [ ! -f "$hook" ] || [ ! -x "$hook" ]; then
+        log "The install hook $hook isn't an executable file." >&2
+        exit 1
+    fi
+    phase "install-$(basename "$hook")"
+    "$hook" "$@"
+done
 
 phase ready
 touch "$READY_MARKER"

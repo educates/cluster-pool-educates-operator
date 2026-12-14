@@ -4,9 +4,12 @@
 # certificates minted here, so that an image can be checked without the
 # operator.
 #
-#   cluster-pod.sh create <cluster pod>   creates the pod, its Service and the
+#   cluster-pod.sh create <cluster pod> [<arg>...]
+#                                         creates the pod, its Service and the
 #                                         Secret it mounts, and a client
-#                                         Secret shaped as a claim's
+#                                         Secret shaped as a claim's; the
+#                                         arguments go to the image, as a
+#                                         pool's do
 #   cluster-pod.sh wait <cluster pod>     waits until it is ready, and prints
 #                                         its time to ready
 #   cluster-pod.sh client <cluster pod>   creates <cluster pod>-client, a pod
@@ -19,9 +22,13 @@
 # create also makes the namespace, labelled privileged for Pod Security,
 # where it is missing. The pod's sizing comes from CPU_REQUEST, CPU_LIMIT,
 # MEMORY_REQUEST, MEMORY_LIMIT and STORAGE_LIMIT, the size limit of Docker's
-# emptyDir. CLIENT_IMAGE is the client pod's image, by default the cluster
-# pod's, which has docker and kubectl. TIMEOUT is how many seconds wait
-# allows, 600 by default.
+# emptyDir. ENV_FILE names a file of NAME=value lines that the pod gets as
+# environment variables, as a pool's, through a Secret, so that a key can
+# pass without showing. HOOKS_DIR names a directory whose files the pod
+# runs as its install hooks, in place of the image's own, to try a hook
+# without building an image. CLIENT_IMAGE is the client pod's image, by
+# default the cluster pod's, which has docker and kubectl. TIMEOUT is how
+# many seconds wait allows, 600 by default.
 
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -31,11 +38,16 @@ CPU_LIMIT=${CPU_LIMIT:-2}
 MEMORY_REQUEST=${MEMORY_REQUEST:-1Gi}
 MEMORY_LIMIT=${MEMORY_LIMIT:-3Gi}
 STORAGE_LIMIT=${STORAGE_LIMIT:-8Gi}
+ENV_FILE=${ENV_FILE:-}
+HOOKS_DIR=${HOOKS_DIR:-}
 CLIENT_IMAGE=${CLIENT_IMAGE:-$IMAGE}
 TIMEOUT=${TIMEOUT:-600}
 
+# Where an image's install hooks are.
+INSTALL_HOOKS_DIR=/usr/local/lib/cluster-pod/install.d
+
 usage() {
-    die "Usage: cluster-pod.sh create|wait|client|delete <cluster pod>"
+    die "Usage: cluster-pod.sh create <cluster pod> [<arg>...] | wait|client|delete <cluster pod>"
 }
 
 ensure_namespace() {
@@ -88,9 +100,11 @@ create_client_secret() {
 }
 
 create() {
-    local pod=$1 dns dir
+    local pod=$1 dns dir args owned env_from= hooks_mount= hooks_volume=
+    shift
     dns=$(service_dns_name "$pod")
     dir=$CERTS_ROOT/$pod
+    args=$(if [ $# -gt 0 ]; then printf '%s\n' "$@" | jq -R . | jq -s -c .; else echo '[]'; fi)
 
     ensure_namespace
     "$TOOLS_DIR/mint-certs.sh" "$pod"
@@ -103,6 +117,26 @@ create() {
         --from-file=kind-ca.key="$dir/kind-ca-key.pem" > /dev/null
     create_client_secret "$pod" "$dns" "$dir"
     kc label secret "$pod-certs" "$pod-client" "$POD_LABEL=$pod" > /dev/null
+    owned=("secret/$pod-certs" "secret/$pod-client" "service/$pod")
+
+    if [ -n "$ENV_FILE" ]; then
+        kc create secret generic "$pod-env" --from-env-file="$ENV_FILE" > /dev/null
+        owned+=("secret/$pod-env")
+        env_from="envFrom:
+    - secretRef:
+        name: $pod-env"
+    fi
+    if [ -n "$HOOKS_DIR" ]; then
+        kc create configmap "$pod-hooks" --from-file="$HOOKS_DIR" > /dev/null
+        owned+=("configmap/$pod-hooks")
+        hooks_mount="- name: hooks
+      mountPath: $INSTALL_HOOKS_DIR
+      readOnly: true"
+        hooks_volume="- name: hooks
+    configMap:
+      name: $pod-hooks
+      defaultMode: 0755"
+    fi
 
     kc apply --filename - > /dev/null <<EOF
 apiVersion: v1
@@ -121,6 +155,8 @@ spec:
     imagePullPolicy: Always
     securityContext:
       privileged: true
+    args: $args
+    $env_from
     env:
     - name: CLUSTER_POD_SERVICE_DNS_NAME
       value: $dns
@@ -152,6 +188,7 @@ spec:
     - name: certs
       mountPath: /etc/cluster-pod/certs
       readOnly: true
+    $hooks_mount
   volumes:
   - name: docker-data
     emptyDir:
@@ -160,6 +197,7 @@ spec:
     secret:
       secretName: $pod-certs
       defaultMode: 0400
+  $hooks_volume
 ---
 apiVersion: v1
 kind: Service
@@ -178,7 +216,7 @@ spec:
     port: $API_SERVER_PORT
     targetPort: kube-apiserver
 EOF
-    own "$pod" "secret/$pod-certs" "secret/$pod-client" "service/$pod"
+    own "$pod" "${owned[@]}"
     log "Created the cluster pod $pod, its Service $dns, in $NAMESPACE."
 }
 
@@ -289,9 +327,10 @@ delete() {
     kc delete pod "$1" --ignore-not-found --wait=false
 }
 
-[ $# = 2 ] || usage
+[ $# -ge 2 ] || usage
+[ $# = 2 ] || [ "$1" = create ] || usage
 case "$1" in
-    create) create "$2" ;;
+    create) shift; create "$@" ;;
     wait) wait_ready "$2" ;;
     client) client "$2" ;;
     delete) delete "$2" ;;

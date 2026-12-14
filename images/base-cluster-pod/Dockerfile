@@ -33,6 +33,9 @@ COPY preload/${TARGETOS}-${TARGETARCH}/docker-images.tar /opt/cluster-pod/preloa
 
 COPY rootfs/ /
 
+# The install hooks' directory, empty: the base image installs nothing.
+RUN mkdir -p /usr/local/lib/cluster-pod/install.d
+
 # The kind cluster's kubeconfig, for kubectl in the pod.
 ENV KUBECONFIG=/run/cluster-pod/kubeconfig
 
