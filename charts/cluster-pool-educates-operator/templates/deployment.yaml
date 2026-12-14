@@ -36,6 +36,7 @@ spec:
             - --leader-elect
             - --health-probe-bind-address=:8081
             - --metrics-bind-address=0
+            - --cluster-pod-namespace={{ include "cluster-pool-educates-operator.clusterPodNamespace" . }}
           env:
             # The operator holds its leader election Lease in its own namespace.
             - name: OPERATOR_NAMESPACE

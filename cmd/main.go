@@ -15,6 +15,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
+	"github.com/jorgemoralespou/cluster-pool-educates-operator/internal/controller"
 )
 
 // leaderElectionID names the Lease the active replica holds in the
@@ -37,6 +38,7 @@ func main() {
 	var enableLeaderElection bool
 	var secureMetrics bool
 	var enableHTTP2 bool
+	var clusterPodNamespace string
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0",
 		"The address the metrics endpoint binds to. Use 0 to disable it.")
@@ -49,6 +51,8 @@ func main() {
 		"Serve metrics over HTTPS rather than HTTP.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"Enable HTTP/2 on the metrics server.")
+	flag.StringVar(&clusterPodNamespace, "cluster-pod-namespace", "",
+		"The namespace the cluster pods run in, which the chart creates. Required.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -66,6 +70,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	if clusterPodNamespace == "" {
+		setupLog.Error(errors.New("--cluster-pod-namespace is not set"),
+			"the operator needs the namespace its cluster pods run in")
+		os.Exit(1)
+	}
+	options := controller.Options{ClusterPodNamespace: clusterPodNamespace}
+
 	// HTTP/2 is off unless asked for: it has had a run of CVEs
 	// (CVE-2023-44487, CVE-2023-39325) and nothing here needs it.
 	var tlsOpts []func(*tls.Config)
@@ -77,6 +88,7 @@ func main() {
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme,
+		Cache:  controller.CacheOptions(options),
 		Metrics: metricsserver.Options{
 			BindAddress:   metricsAddr,
 			SecureServing: secureMetrics,
@@ -93,6 +105,11 @@ func main() {
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to create the manager")
+		os.Exit(1)
+	}
+
+	if err := controller.SetupWithManager(mgr, options); err != nil {
+		setupLog.Error(err, "unable to set up the controllers")
 		os.Exit(1)
 	}
 

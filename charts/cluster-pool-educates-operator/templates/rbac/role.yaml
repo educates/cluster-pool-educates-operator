@@ -38,7 +38,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: cluster-pool-educates-operator-manager
-  namespace: cluster-pool-pods
+  namespace: {{ include "cluster-pool-educates-operator.clusterPodNamespace" . }}
 rules:
 - apiGroups:
   - ""
