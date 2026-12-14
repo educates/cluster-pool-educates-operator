@@ -35,10 +35,12 @@ cluster claim is bound and what its Secret holds is in
 | `charts/cluster-pool-educates-operator/` | The Helm chart, the only way to install the operator, with the generated CRDs and RBAC |
 | `images/` | The cluster pod images |
 | `hack/proof/` | Scripts that do by hand, on a local cluster, what the operator does |
+| `test/e2e/` | The end-to-end suite, run on a kind cluster of its own |
 
 ## Requirements
 
-Go 1.27, Docker, Helm and `kubectl`. Installing needs a cluster that can
+Go 1.27, Docker, Helm and `kubectl`, and kind for the end-to-end suite.
+Installing needs a cluster that can
 pull from the registry the image is pushed to: an Educates local cluster,
 made with `educates create-cluster`, pulls from its registry on
 `localhost:5001`.
@@ -99,6 +101,53 @@ refreshes them.
 `make run` runs the operator against the current kubeconfig's context,
 without leader election, with its cluster pods in `cluster-pool-pods`,
 which must exist.
+
+### The end-to-end suite
+
+```sh
+make e2e                   # the end-to-end suite, on a kind cluster of its own
+```
+
+The end-to-end suite checks on a real cluster what envtest cannot: that a
+session's pod given a claim's Secret runs `kubectl get nodes` and `docker
+version` over TLS against its cluster pod; that a pod in the workshop
+namespace without the session's label reaches neither the Docker port nor
+the API server port; that deleting the namespace that owns a claim removes
+the claim, its Secret and its cluster pod within two minutes, and the pool
+returns to its warm count; and that the sweep deletes the cluster pod of a
+claim deleted with its finalizer stripped. It runs a pool of the base
+cluster pod image, and makes the WorkshopEnvironment, WorkshopSession and
+session namespace Educates would, as the envtest suite does. `make test`
+leaves it out.
+
+`make e2e` creates the kind cluster `cluster-pool-e2e`, builds the
+operator image and the base cluster pod image for the host's platform and
+loads them into it with kind, installs Educates' two CRDs and the chart,
+and runs the suite. With the images' layers in Docker's build cache it
+takes about three minutes, two of them the suite's. The cluster's kubeconfig
+is a file of its own, `bin/e2e/kubeconfig`: nothing reads or writes the
+default kubeconfig or changes its current context. kind's own network
+plugin, kindnetd, enforces the NetworkPolicies the suite checks.
+
+`make e2e` deletes the cluster when it ends, unless `E2E_KEEP_CLUSTER=1`
+keeps it, passed or failed. On a kept cluster, `make test-e2e` runs the
+suite again, `make e2e-images e2e-deploy` loads and installs a changed
+operator first, and `make e2e-cluster-delete` deletes the cluster:
+
+```sh
+make e2e E2E_KEEP_CLUSTER=1
+kubectl --kubeconfig bin/e2e/kubeconfig get clusterpools,pods --all-namespaces
+make test-e2e
+make e2e-cluster-delete
+```
+
+| Variable | Default | What it changes |
+| --- | --- | --- |
+| `E2E_CLUSTER` | `cluster-pool-e2e` | The kind cluster's name |
+| `E2E_KUBECONFIG` | `bin/e2e/kubeconfig` | The file kind writes the cluster's kubeconfig to, and the suite, `kubectl` and Helm read it from |
+| `E2E_OPERATOR_IMG` | `cluster-pool/operator:e2e` | The operator image built and loaded |
+| `E2E_CLUSTER_POD_IMG` | `cluster-pool/base-cluster-pod:e2e` | The base cluster pod image built and loaded |
+| `E2E_KEEP_CLUSTER` | `0` | `1` keeps the cluster when `make e2e` ends |
 
 ## Install
 
