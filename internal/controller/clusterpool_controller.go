@@ -168,7 +168,7 @@ func countClaimed(pods []corev1.Pod) int32 {
 
 // isClaimed reports whether a cluster pod is bound to a claim.
 func isClaimed(pod *corev1.Pod) bool {
-	_, claimed := pod.Labels[clusterpoolv1alpha1.LabelClaimUID]
+	_, claimed := bindingOf(pod)
 	return claimed
 }
 

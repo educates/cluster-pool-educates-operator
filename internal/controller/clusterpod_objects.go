@@ -210,17 +210,17 @@ func clusterPodNetworkPolicy(pod *corev1.Pod) *networkingv1.NetworkPolicy {
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
 		},
 	}
-	namespace, name := pod.Labels[clusterpoolv1alpha1.LabelClaimNamespace], pod.Labels[clusterpoolv1alpha1.LabelClaimName]
-	if namespace == "" || name == "" {
+	binding, claimed := bindingOf(pod)
+	if !claimed {
 		return policy
 	}
 	policy.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
 		From: []networkingv1.NetworkPolicyPeer{{
 			NamespaceSelector: &metav1.LabelSelector{
-				MatchLabels: map[string]string{corev1.LabelMetadataName: namespace},
+				MatchLabels: map[string]string{corev1.LabelMetadataName: binding.claimNamespace},
 			},
 			PodSelector: &metav1.LabelSelector{
-				MatchLabels: map[string]string{sessionNameLabel: name},
+				MatchLabels: map[string]string{sessionNameLabel: binding.claimName},
 			},
 		}},
 		Ports: []networkingv1.NetworkPolicyPort{

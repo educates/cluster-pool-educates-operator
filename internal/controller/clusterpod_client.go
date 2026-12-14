@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -214,4 +215,29 @@ func bindingLabels(claim *clusterpoolv1alpha1.ClusterClaim) map[string]string {
 		clusterpoolv1alpha1.LabelClaimName:      claim.Name,
 		clusterpoolv1alpha1.LabelClaimUID:       string(claim.UID),
 	}
+}
+
+// clusterPodBinding is the claim a cluster pod is bound to, as the pod's
+// binding labels record it.
+type clusterPodBinding struct {
+	claimNamespace, claimName, claimUID string
+}
+
+// bindingOf reads a cluster pod's binding from its labels, and reports
+// whether the pod is claimed: bindingLabels writes the claim's UID with its
+// namespace and name, and a pod with it is claimed.
+func bindingOf(pod client.Object) (clusterPodBinding, bool) {
+	labels := pod.GetLabels()
+	uid, claimed := labels[clusterpoolv1alpha1.LabelClaimUID]
+	return clusterPodBinding{
+		claimNamespace: labels[clusterpoolv1alpha1.LabelClaimNamespace],
+		claimName:      labels[clusterpoolv1alpha1.LabelClaimName],
+		claimUID:       uid,
+	}, claimed
+}
+
+// claimKey returns the namespace and name of the claim a cluster pod is
+// bound to.
+func (b clusterPodBinding) claimKey() types.NamespacedName {
+	return types.NamespacedName{Namespace: b.claimNamespace, Name: b.claimName}
 }

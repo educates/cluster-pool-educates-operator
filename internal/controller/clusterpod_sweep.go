@@ -8,7 +8,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -77,9 +76,9 @@ func (c *clusterPods) sweep(ctx context.Context) error {
 			continue
 		}
 		if pool := poolOf(pod); pool != nil {
+			binding, _ := bindingOf(pod)
 			c.recorder.Eventf(pool, pod, corev1.EventTypeWarning, poolEventReasonClusterPodSwept, actionDelete,
-				"Deleted cluster pod %s, whose claim %s/%s is gone", pod.Name,
-				pod.Labels[clusterpoolv1alpha1.LabelClaimNamespace], pod.Labels[clusterpoolv1alpha1.LabelClaimName])
+				"Deleted cluster pod %s, whose claim %s is gone", pod.Name, binding.claimKey())
 		}
 	}
 	return errors.Join(errs...)
@@ -89,17 +88,14 @@ func (c *clusterPods) sweep(ctx context.Context) error {
 // exists. The claim is the one of the pod's claim UID: a claim of the same
 // namespace and name but another UID was made after it went.
 func (c *clusterPods) claimGone(ctx context.Context, pod *corev1.Pod) (bool, error) {
-	key := types.NamespacedName{
-		Namespace: pod.Labels[clusterpoolv1alpha1.LabelClaimNamespace],
-		Name:      pod.Labels[clusterpoolv1alpha1.LabelClaimName],
-	}
+	binding, _ := bindingOf(pod)
 	claim := &clusterpoolv1alpha1.ClusterClaim{}
-	err := c.apiReader.Get(ctx, key, claim)
+	err := c.apiReader.Get(ctx, binding.claimKey(), claim)
 	if apierrors.IsNotFound(err) {
 		return true, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read the claim %s bound to the cluster pod %s: %w", key, pod.Name, err)
+		return false, fmt.Errorf("read the claim %s bound to the cluster pod %s: %w", binding.claimKey(), pod.Name, err)
 	}
-	return string(claim.UID) != pod.Labels[clusterpoolv1alpha1.LabelClaimUID], nil
+	return string(claim.UID) != binding.claimUID, nil
 }
