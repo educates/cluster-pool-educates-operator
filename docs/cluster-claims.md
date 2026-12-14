@@ -259,16 +259,20 @@ release:
    pod, so a session's namespace never waits longer for its claim. The
    chart value `clusterClaims.releaseTimeout` sets that bound.
 
-A claim deleted without its release, because its finalizer was removed by
-hand or the operator was not running, leaves its cluster pod behind. The
-operator sweeps the cluster pods' namespace when it starts and then each
-minute, or as often as the chart value `clusterPods.sweepInterval` says.
-It deletes each claimed cluster pod whose claim no longer exists, and
-records `ClusterPodSwept` on the pod's pool. A cluster pod's binding names
-its claim's UID, so a claim made again under the same name, by a later
-session of the same name, is not taken for the claim that went, and its
-cluster pod is swept all the same. A cluster pod already being deleted is
-left to go on its own.
+While the operator runs, it puts its finalizer back on any claim it
+reconciles that is not being deleted, so removing the finalizer by hand
+from such a claim orphans nothing. A claim goes without its release only
+when its finalizer is removed by hand once it is being deleted, as when
+the operator is not running and the claim's namespace must go, or when it
+is deleted before the operator puts its finalizer back. It then leaves its
+cluster pod behind. The operator sweeps the cluster pods' namespace when
+it starts and then each minute, or as often as the chart value
+`clusterPods.sweepInterval` says. It deletes each claimed cluster pod
+whose claim no longer exists, and records `ClusterPodSwept` on the pod's
+pool. A cluster pod's binding names its claim's UID, so a claim made again
+under the same name, by a later session of the same name, is not taken for
+the claim that went, and its cluster pod is swept all the same. A cluster
+pod already being deleted is left to go on its own.
 
 ## Following a claim
 

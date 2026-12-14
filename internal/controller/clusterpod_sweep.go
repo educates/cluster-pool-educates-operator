@@ -26,9 +26,10 @@ const reasonClusterPodSwept = "ClusterPodSwept"
 
 // clusterPodSweep deletes, at each interval, the claimed cluster pods whose
 // claim no longer exists. A claim's release deletes its cluster pod when
-// the claim goes; the sweep deletes what a claim deleted without its
-// release leaves: one whose finalizer was removed by hand, or deleted while
-// the operator was not running. The manager runs it on the leader alone.
+// the claim goes; the sweep deletes what a claim that went without its
+// release leaves: one whose finalizer was removed by hand while it was
+// being deleted, or before the claim reconciler put it back. The manager
+// runs it on the leader alone.
 type clusterPodSweep struct {
 	pods     *clusterPods
 	interval time.Duration
