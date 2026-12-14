@@ -1,0 +1,28 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cluster-pool-educates-operator-manager
+rules:
+- apiGroups:
+  - clusterpool.operators.educates.dev
+  resources:
+  - clusterpools
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - clusterpool.operators.educates.dev
+  resources:
+  - clusterpools/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - clusterpool.operators.educates.dev
+  resources:
+  - clusterpools/status
+  verbs:
+  - get
+  - patch
+  - update

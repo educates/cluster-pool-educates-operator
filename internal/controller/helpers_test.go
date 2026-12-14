@@ -1,0 +1,176 @@
+package controller
+
+import (
+	"context"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	crconfig "sigs.k8s.io/controller-runtime/pkg/config"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	clusterpoolv1alpha1 "github.com/jorgemoralespou/cluster-pool-educates-operator/api/v1alpha1"
+)
+
+// Fixtures for driving the reconcilers under envtest.
+//
+// envtest is an API server with no kubelet, no scheduler and no garbage
+// collector. A test stands in for the kubelet by writing a cluster pod's
+// status, and deletes by hand what the garbage collector would.
+
+const (
+	// clusterPodNamespace stands in for the namespace the chart creates for
+	// the cluster pods.
+	clusterPodNamespace = "cluster-pool-pods"
+
+	pollTimeout  = 10 * time.Second
+	pollInterval = 100 * time.Millisecond
+)
+
+// startManager runs the operator's controllers, as cmd/main.go wires them,
+// until the returned stop function is called.
+func startManager() (stop func()) {
+	GinkgoHelper()
+
+	ensureNamespaceExists(clusterPodNamespace)
+
+	options := Options{ClusterPodNamespace: clusterPodNamespace}
+	skipNameValidation := true
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+		Scheme:     k8sClient.Scheme(),
+		Cache:      CacheOptions(options),
+		Metrics:    metricsserver.Options{BindAddress: "0"},
+		Controller: crconfig.Controller{SkipNameValidation: &skipNameValidation},
+	})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(SetupWithManager(mgr, options)).To(Succeed())
+
+	mgrCtx, mgrCancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		defer GinkgoRecover()
+		done <- mgr.Start(mgrCtx)
+	}()
+
+	return func() {
+		mgrCancel()
+		Eventually(done, 10*time.Second).Should(Receive())
+	}
+}
+
+// ensureNamespaceExists creates a namespace if it is not already there.
+func ensureNamespaceExists(name string) {
+	GinkgoHelper()
+
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	if err := k8sClient.Create(ctx, ns); err != nil {
+		Expect(apierrors.IsAlreadyExists(err)).To(BeTrue())
+	}
+}
+
+// cleanup deletes every pool and, since envtest runs no garbage collector,
+// everything their cluster pods own. Namespaces stay: envtest never
+// finishes deleting one.
+func cleanup() {
+	GinkgoHelper()
+
+	Expect(k8sClient.DeleteAllOf(ctx, &clusterpoolv1alpha1.ClusterPool{})).To(Succeed())
+	inNamespace := client.InNamespace(clusterPodNamespace)
+	for _, obj := range []client.Object{
+		&corev1.Pod{}, &corev1.Secret{}, &networkingv1.NetworkPolicy{},
+	} {
+		Expect(k8sClient.DeleteAllOf(ctx, obj, inNamespace)).To(Succeed())
+	}
+	// Services have no deletecollection.
+	services := &corev1.ServiceList{}
+	Expect(k8sClient.List(ctx, services, inNamespace)).To(Succeed())
+	for i := range services.Items {
+		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &services.Items[i]))).To(Succeed())
+	}
+}
+
+// quantity parses a resource quantity.
+func quantity(s string) *resource.Quantity {
+	q := resource.MustParse(s)
+	return &q
+}
+
+// newPool returns a pool of the given sizes with a small template.
+func newPool(name string, warm, maximum int32) *clusterpoolv1alpha1.ClusterPool {
+	return &clusterpoolv1alpha1.ClusterPool{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: clusterpoolv1alpha1.ClusterPoolSpec{
+			Warm:    warm,
+			Maximum: maximum,
+			Template: clusterpoolv1alpha1.ClusterPodTemplate{
+				Image: "registry.example/cluster-pod:v1",
+				DockerStorage: clusterpoolv1alpha1.DockerStorage{
+					SizeLimit: *quantity("12Gi"),
+				},
+			},
+		},
+	}
+}
+
+// getPool re-reads a pool.
+func getPool(name string) *clusterpoolv1alpha1.ClusterPool {
+	GinkgoHelper()
+
+	pool := &clusterpoolv1alpha1.ClusterPool{}
+	Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name}, pool)).To(Succeed())
+	return pool
+}
+
+// clusterPodsOf lists the cluster pods a pool owns, by owner reference.
+func clusterPodsOf(pool *clusterpoolv1alpha1.ClusterPool) []corev1.Pod {
+	GinkgoHelper()
+
+	pods := &corev1.PodList{}
+	Expect(k8sClient.List(ctx, pods, client.InNamespace(clusterPodNamespace))).To(Succeed())
+	var owned []corev1.Pod
+	for _, pod := range pods.Items {
+		if isControlledBy(&pod, pool.UID) {
+			owned = append(owned, pod)
+		}
+	}
+	return owned
+}
+
+// isControlledBy reports whether an object's controller is the object of
+// the given UID.
+func isControlledBy(obj metav1.Object, uid types.UID) bool {
+	owner := metav1.GetControllerOf(obj)
+	return owner != nil && owner.UID == uid
+}
+
+// eventuallyClusterPods waits until a pool owns the given number of
+// cluster pods, and returns them.
+func eventuallyClusterPods(pool *clusterpoolv1alpha1.ClusterPool, count int) []corev1.Pod {
+	GinkgoHelper()
+
+	var pods []corev1.Pod
+	Eventually(func() []corev1.Pod {
+		pods = clusterPodsOf(pool)
+		return pods
+	}, pollTimeout, pollInterval).Should(HaveLen(count))
+	return pods
+}
+
+// consistentlyClusterPods checks that a pool keeps the given number of
+// cluster pods, no more.
+func consistentlyClusterPods(pool *clusterpoolv1alpha1.ClusterPool, count int) {
+	GinkgoHelper()
+
+	Consistently(func() []corev1.Pod {
+		return clusterPodsOf(pool)
+	}, 2*time.Second, pollInterval).Should(HaveLen(count))
+}

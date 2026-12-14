@@ -1,0 +1,43 @@
+package controller
+
+import (
+	"fmt"
+
+	corev1 "k8s.io/api/core/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// Options configures the operator's controllers.
+type Options struct {
+	// ClusterPodNamespace is the namespace the cluster pods run in, which
+	// the chart creates.
+	ClusterPodNamespace string
+}
+
+// CacheOptions returns the manager's cache options. The operator's grants
+// on pods are in the cluster pods' namespace alone, so it caches pods there
+// alone.
+func CacheOptions(options Options) cache.Options {
+	inClusterPodNamespace := cache.ByObject{
+		Namespaces: map[string]cache.Config{options.ClusterPodNamespace: {}},
+	}
+	return cache.Options{
+		ByObject: map[client.Object]cache.ByObject{
+			&corev1.Pod{}: inClusterPodNamespace,
+		},
+	}
+}
+
+// SetupWithManager registers every controller of the operator.
+func SetupWithManager(mgr ctrl.Manager, options Options) error {
+	if err := (&ClusterPoolReconciler{
+		Client:              mgr.GetClient(),
+		APIReader:           mgr.GetAPIReader(),
+		ClusterPodNamespace: options.ClusterPodNamespace,
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the cluster pool controller: %w", err)
+	}
+	return nil
+}
