@@ -131,12 +131,27 @@ adding what its kind of cluster installs and nothing of the contract.
 
 ### Building an image on the base image
 
+The images of the kinds of cluster live in the repository
+[`jorgemoralespou/educates-cluster-pod-images`](https://github.com/jorgemoralespou/educates-cluster-pod-images),
+which publishes each at `ghcr.io/jorgemoralespou/educates-cluster-pod-images/<kind>`.
+The kagent image, the first there, is published at
+`ghcr.io/jorgemoralespou/educates-cluster-pod-images/kagent`, `:main`
+until its first release. Each names, in a build argument, the released
+base image it builds on, and a local build can name instead a base image
+pushed to the local cluster's registry on `localhost:5001`, as
+[`images/base-cluster-pod/build.sh`](../images/base-cluster-pod/README.md)
+pushes it.
+
 An image for a kind of cluster starts from the base image and adds three
 things at most: install hooks, preloaded images and, where its kind of
 cluster needs the cluster created differently, a kind configuration.
 
 ```dockerfile
-FROM localhost:5001/cluster-pool/base-cluster-pod:latest
+# The base image it builds on: a released one, or a local build such as
+# localhost:5001/cluster-pool/base-cluster-pod:latest.
+ARG BASE_IMAGE=ghcr.io/jorgemoralespou/cluster-pool-educates-operator/base-cluster-pod:main
+
+FROM ${BASE_IMAGE}
 
 # Docker archives loaded before the cluster is created.
 COPY preload/docker-images.tar /opt/cluster-pod/preload/docker/my-kind.tar

@@ -62,6 +62,14 @@ CONTEXT=kind-educates ./check.sh
 CONTEXT=kind-educates IMAGE=localhost:5001/cluster-pool/my-kind-cluster-pod:latest ./check.sh ready
 ```
 
+An image for a kind of cluster is checked the same way, named in `IMAGE`.
+Those images, kagent's among them, live in the repository
+[`jorgemoralespou/educates-cluster-pod-images`](https://github.com/jorgemoralespou/educates-cluster-pod-images),
+which publishes each at `ghcr.io/jorgemoralespou/educates-cluster-pod-images/<kind>`,
+the kagent image at `ghcr.io/jorgemoralespou/educates-cluster-pod-images/kagent`,
+`:main` until its first release. A local build of one runs from the
+cluster's registry on `localhost:5001`, as above.
+
 `check.sh` prints `PASS` or `FAIL` for each check, with what it saw, and
 ends with an error when any failed. Its cases:
 
