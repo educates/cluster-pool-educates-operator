@@ -72,7 +72,32 @@ How a claim is bound is in
 [Cluster claims and their Secrets](cluster-claims.md).
 
 Raising `warm` or `maximum` starts the cluster pods the pool lacks at
-once.
+once. Lowering `warm` deletes the unclaimed pods past it, the least ready
+first: starting pods before warm ones, and of the starting pods the
+newest first. A claimed pod is never deleted for it.
+
+### `startupTimeout`
+
+`startupTimeout` is how long a cluster pod has to become ready, counted
+from its creation, as a duration such as `5m`. A pod not ready by then,
+whether it is still pulling its image, waiting for a node or installing
+its kind of cluster, is deleted and replaced, with a `ClusterPodFailed`
+event on the pool. A pool that sets none gets 10 minutes, and the API
+server refuses a timeout that is not positive.
+
+A pod that was ready once is never timed out afterwards. A busy cluster
+pod can fail its readiness probe for a while, and its claimant's cluster
+is still whole. The operator records when it first saw a pod ready in
+the pod's annotation `clusterpool.operators.educates.dev/first-ready`.
+
+Set the timeout from how long the pool's cluster pods take to become
+ready, with room to spare. A kagent cluster pod was ready in 122 to 152
+seconds, so the kagent pool runs with a startup timeout of 5 minutes:
+
+```yaml
+spec:
+  startupTimeout: 5m
+```
 
 ### `template`
 
@@ -101,6 +126,26 @@ be:
           secretKeyRef:
             name: my-kind-of-cluster-key
             key: api-key
+```
+
+### Changing the template
+
+Each cluster pod carries the label
+`clusterpool.operators.educates.dev/template-hash`, a hash of the
+template that made it. When the template changes, the pool deletes its
+unclaimed pods of an older template and starts pods of the new one in
+their place. A claimed pod runs on as it was until its claim releases
+it, so a new image reaches sessions as they start, and no session in
+progress loses its cluster. Changing `warm`, `maximum` or
+`startupTimeout` replaces no pod.
+
+The hash covers the template as the pool writes it, not what a variable
+reads from a Secret or a ConfigMap. A pool whose Secret changes keeps its
+pods: delete its unclaimed pods by hand for the pool to start them again.
+
+```sh
+kubectl delete pods --namespace cluster-pool-pods \
+  --selector 'clusterpool.operators.educates.dev/pool=base,!clusterpool.operators.educates.dev/claim-uid'
 ```
 
 The operator also gives every cluster pod the variables the contract
@@ -179,6 +224,25 @@ A claimed cluster pod also carries labels naming its claim's namespace,
 name and UID, `clusterpool.operators.educates.dev/claim-namespace`,
 `claim-name` and `claim-uid`, which record its binding.
 
+## When a cluster pod fails
+
+A cluster pod fails when it ends, whatever its exit code, since it is
+never restarted; when the kubelet evicts it, as when Docker's data root
+passes its size limit; or when it is not ready within the pool's startup
+timeout. The pool deletes a failed pod, claimed or not, with a
+`ClusterPodFailed` warning event saying why: the exit code and the
+termination message the image wrote, the kubelet's reason, or the
+timeout. It then starts another within its maximum.
+
+A claim whose cluster pod failed before the claim was ready binds
+another. One whose pod failed after is `Failed`, and binds no other: its
+session already holds credentials for the pod that failed.
+[Cluster claims and their Secrets](cluster-claims.md) says more.
+
+Deleting a pool deletes its cluster pods, claimed ones included, and
+their claims become `Failed`. Delete a pool only when no session uses
+it.
+
 ## Following a pool
 
 `kubectl get` shows each pool's counts:
@@ -204,9 +268,9 @@ cannot keep its warm count. A pool often at `AtMaximum` is too small for
 its demand.
 
 The pool's events follow its cluster pods, one for each pod created,
-ready or deleted, `ClusterPodCreated`, `ClusterPodReady` and
-`ClusterPodDeleted`, each naming the pod. `kubectl describe` lists them
-under the pool's status:
+ready, failed or deleted, `ClusterPodCreated`, `ClusterPodReady`,
+`ClusterPodFailed`, a warning, and `ClusterPodDeleted`, each naming the
+pod. `kubectl describe` lists them under the pool's status:
 
 ```sh
 kubectl describe clusterpool base

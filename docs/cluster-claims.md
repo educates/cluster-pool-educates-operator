@@ -77,6 +77,32 @@ pod alone: pods in the claim's namespace whose
 Docker port, 2376, and the API server port, 6443. The pool then starts a
 pod to keep its warm count, within its maximum.
 
+## When its cluster pod fails
+
+A cluster pod fails when it ends, when the kubelet evicts it, or when it
+is not ready within its pool's startup timeout, and its pool then
+deletes it. What becomes of its claim depends on whether the claim was
+ready:
+
+- **Before the claim is `Ready`**, the claimant's session is still
+  waiting for its Secret, so the claim binds another cluster pod, as it
+  bound the first. It records a `ClusterPodFailed` warning naming the
+  pod that failed, then `Bound` naming the new one.
+- **After the claim is `Ready`**, the claim becomes `Failed`, with the
+  reason `ClusterPodFailed` and a warning event, and binds no other
+  cluster pod. The session's workshop pod has mounted the claim's
+  Secret, whose credentials are for the pod that failed alone, so only a
+  new session gets a working cluster.
+
+Deleting a claim's pool deletes its cluster pod too, and the claim
+becomes `Failed` with the reason `PoolDeleted`, whether it was ready or
+not. A pool made again under the same name gives it nothing.
+
+A `Failed` claim stays so for good. Its status still names the cluster
+pod it lost and, when it was ready, its Secret, which goes with the
+claim. A restarted operator keeps it `Failed`: the claim's Secret, which
+outlives the pod it was written for, tells it so.
+
 ## The claim's Secret
 
 Once the bound cluster pod is ready, and never before, the operator writes
@@ -163,6 +189,7 @@ lab-kagent-w01-m3d9  kagent   Bound   kagent-z2k7c   40s
 | `Pending` | The claim is bound to no cluster pod yet. Its `Bound` condition says why |
 | `Bound` | The claim is bound to a cluster pod that is still starting. It has no Secret yet |
 | `Ready` | The claim's cluster pod is ready, and its Secret is written |
+| `Failed` | The claim's cluster pod failed after the claim was ready, or went with its pool. The claim binds no other |
 
 The claim's conditions say why it is where it is:
 
@@ -174,10 +201,14 @@ The claim's conditions say why it is where it is:
 | `Ready` | `True` | `SecretWritten` | The cluster pod is ready, and the claim's Secret is written |
 | `Ready` | `False` | `Starting` | The claim's cluster pod is still starting |
 | `Ready` | `False` | `NotBound` | The claim is bound to no cluster pod yet |
+| `Bound` and `Ready` | `False` | `ClusterPodFailed` | The claim is `Failed`: its cluster pod failed after the claim was ready |
+| `Bound` and `Ready` | `False` | `PoolDeleted` | The claim is `Failed`: its pool was deleted, and its cluster pod with it |
 
 The claim's events follow the same steps, each once as it happens:
 `PoolNotFound` and `PoolFull`, warnings, while it waits; `Bound`, naming
-its cluster pod; and `Ready`, once its Secret is written.
+each cluster pod it binds; `Ready`, once its Secret is written; and the
+warnings `ClusterPodFailed` or `PoolDeleted` when it loses its cluster
+pod, naming the pod.
 
 ```sh
 kubectl describe clusterclaim lab-kagent-w01-m3d9 --namespace lab-kagent-w01
@@ -191,3 +222,7 @@ waits for its cluster pod, whose log shows what it is doing:
 ```sh
 kubectl logs --namespace cluster-pool-pods kagent-z2k7c
 ```
+
+A claim that is `Failed` gets no other cluster pod, so its Learner gets
+a working cluster only from a new session, which makes a claim of its
+own.

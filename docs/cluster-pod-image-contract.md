@@ -109,13 +109,15 @@ startup timeout must allow, with room to spare.
 ## When a cluster pod fails
 
 The container's exit code is all the operator needs: with `restartPolicy:
-Never`, a container that ends with an error leaves the pod `Failed`, and
-the operator deletes it, makes another, and binds a waiting claim again.
-Beside the exit code, the base image writes one line to the container's
-termination message, `/dev/termination-log`, naming the phase that failed,
-which the pod's status shows as
-`status.containerStatuses[0].state.terminated.message`. Its log has the
-detail.
+Never`, the pod ends when its container does, and the operator deletes it
+and makes another. A claim that was waiting for the pod binds
+another; one that was ready is `Failed`, since its session already holds
+credentials for the pod that ended. Beside the exit code, the base image
+writes one line to the container's termination message,
+`/dev/termination-log`, naming the phase that failed, which the pod's
+status shows as `status.containerStatuses[0].state.terminated.message`,
+and the pool's `ClusterPodFailed` event repeats it with the exit code.
+Its log has the detail.
 
 ## The base image
 
