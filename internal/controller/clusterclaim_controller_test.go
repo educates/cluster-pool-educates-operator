@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -274,6 +275,37 @@ var _ = Describe("ClusterClaim", func() {
 		})
 	})
 
+	Describe("its events", func() {
+		It("records Bound and Ready once each when claims bind warm pods, however soon each is reconciled again", func() {
+			const claims = 4
+			pool := newPool("once", claims, claims)
+			Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+			for _, pod := range eventuallyClusterPods(pool, claims) {
+				markReady(&pod)
+			}
+
+			// Binding a pod changes the pod, which reconciles its claim
+			// again at once, while the claim's new status may not have
+			// reached the operator's cache yet.
+			var made []*clusterpoolv1alpha1.ClusterClaim
+			for i := range claims {
+				claim := newClaim(fmt.Sprintf("lab-kagent-w01-s1%02d", i), pool.Name)
+				Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+				made = append(made, claim)
+			}
+			for _, claim := range made {
+				eventuallyClaimSecret(claim)
+			}
+
+			Consistently(func(g Gomega) {
+				for _, claim := range made {
+					g.Expect(claimEventCount(claim, "Bound")).To(Equal(1), "Bound events on %s", claim.Name)
+					g.Expect(claimEventCount(claim, "Ready")).To(Equal(1), "Ready events on %s", claim.Name)
+				}
+			}, 3*time.Second, pollInterval).Should(Succeed())
+		})
+	})
+
 	Describe("a restarted operator", func() {
 		It("keeps every binding, read from the cluster pods, and mints nothing again for a Ready claim", func() {
 			pool := newPool("restarted", 2, 3)
@@ -484,6 +516,27 @@ func claimEvents(claim *clusterpoolv1alpha1.ClusterClaim) []claimEvent {
 		events = append(events, claimEvent{Type: event.Type, Reason: event.Reason, ClusterPod: related})
 	}
 	return events
+}
+
+// claimEventCount counts the events of a reason on a claim, each repeat of
+// an event in a series included.
+func claimEventCount(claim *clusterpoolv1alpha1.ClusterClaim, reason string) int {
+	GinkgoHelper()
+
+	list := &eventsv1.EventList{}
+	Expect(k8sClient.List(ctx, list, client.InNamespace(claim.Namespace))).To(Succeed())
+	count := 0
+	for _, event := range list.Items {
+		if event.Regarding.UID != claim.UID || event.Reason != reason {
+			continue
+		}
+		if event.Series != nil {
+			count += int(event.Series.Count)
+		} else {
+			count++
+		}
+	}
+	return count
 }
 
 // workshopNamespace stands in for a workshop namespace, where a session's

@@ -269,7 +269,16 @@ func (r *ClusterClaimReconciler) updateStatus(ctx context.Context, claim *cluste
 	if equality.Semantic.DeepEqual(original.Status, claim.Status) {
 		return nil
 	}
-	if err := r.Status().Patch(ctx, claim, client.MergeFrom(original)); err != nil {
+	// The patch carries the resource version the claim was read at, so a
+	// claim read from a cache that does not show its last change yet
+	// conflicts, and records no event: each change of its status, and the
+	// event for it, is recorded once, by the reconcile that read the claim
+	// as it is. Its newer version, once in the cache, reconciles it again.
+	patch := client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})
+	if err := r.Status().Patch(ctx, claim, patch); err != nil {
+		if apierrors.IsConflict(err) {
+			return nil
+		}
 		return fmt.Errorf("update the status: %w", err)
 	}
 
