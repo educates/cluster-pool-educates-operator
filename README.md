@@ -193,17 +193,22 @@ GHCR:
 | What | Where | Tags |
 | --- | --- | --- |
 | The operator image, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator` | `main` from each push to `main`; a `v*` tag's own and `latest` |
-| The base cluster pod image, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod` | The same as the operator's |
+| The base cluster pod image of Kubernetes 1.35, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-35` | The same as the operator's |
+| The base cluster pod image of Kubernetes 1.36, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-36` | The same as the operator's |
+| The base cluster pod image of Kubernetes 1.37, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-37` | The same as the operator's |
 | The chart | `oci://ghcr.io/educates/charts/cluster-pool-educates-operator` | A `v*` tag's version, without its `v` |
 
-A release is a `v*` tag pushed, such as `v0.2.0`: both images are
+A release is a `v*` tag pushed, such as `v0.2.0`: every image is
 published as `v0.2.0` and `latest`, the chart is packaged as version
 `0.2.0` with the appVersion `v0.2.0`, the operator image's tag it runs,
 and a GitHub Release carries the chart. The operator image cross-compiles
-for both architectures. The base cluster pod image is built natively on a
-runner of each architecture, each with its own preload, and the two are
-merged into one manifest list, as its
-[README](images/base-cluster-pod/README.md#the-published-image) says.
+for both architectures. Each base cluster pod image is built natively on
+a runner of each architecture, each with its own preload, and the two are
+merged into one manifest list, which the release checks for both
+architectures and its Kubernetes version label, as the base images'
+[README](images/base-cluster-pod/README.md#the-published-images) says.
+The three replace `base-cluster-pod`, which is no longer published from
+v0.2.0.
 
 ## Install
 

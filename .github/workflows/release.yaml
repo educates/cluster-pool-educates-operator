@@ -1,11 +1,13 @@
 # The release.
 #
-# Pushes to main publish the operator image and the base cluster pod image
-# as :main, so current code can be tried without cutting a tag. A v1.2.3 tag
-# publishes both images as v1.2.3 and :latest, the Helm chart as an OCI
-# artefact at 1.2.3, and a GitHub Release carrying the chart. The operator
-# and the base image share the version, as they share the cluster pod image
-# contract.
+# Pushes to main publish the operator image and the base cluster pod
+# images, base-cluster-pod-kubernetes-<major>-<minor>, one for each
+# Kubernetes version images/base-cluster-pod/kubernetes-versions.txt lists,
+# all as :main, so current code can be tried without cutting a tag. A
+# v1.2.3 tag publishes every image as v1.2.3 and :latest, the Helm chart as
+# an OCI artefact at 1.2.3, and a GitHub Release carrying the chart. The
+# operator and the base images share the version, as they share the cluster
+# pod image contract.
 #
 # The images of the kinds of cluster, kagent's among them, are published
 # from educates/educates-cluster-pod-images, so nothing here builds
@@ -61,22 +63,47 @@ jobs:
       - run: make ci
 
   # The names and the version every publishing job uses, derived once.
+  #
+  # kubernetes_versions is a JSON list of the Kubernetes versions the base
+  # images' versions file lists, newest last, which the base images' jobs
+  # take as their matrix. Each entry is a version, as 1.37; its full
+  # version, as v1.37.0, the label its image must carry; and its image's
+  # repository, base-cluster-pod-kubernetes-<major>-<minor> under the
+  # operator image's.
   names:
     name: Derive names and version
     runs-on: ubuntu-latest
     outputs:
       owner: ${{ steps.vars.outputs.owner }}
       operator_image: ${{ steps.vars.outputs.operator_image }}
-      base_image: ${{ steps.vars.outputs.base_image }}
+      kubernetes_versions: ${{ steps.vars.outputs.kubernetes_versions }}
       charts: ${{ steps.vars.outputs.charts }}
       release: ${{ steps.vars.outputs.release }}
       version: ${{ steps.vars.outputs.version }}
       chart_version: ${{ steps.vars.outputs.chart_version }}
     steps:
+      - uses: actions/checkout@v7
+
       - id: vars
         run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY_OWNER,,}"
+          operator_image="${REGISTRY}/${owner}/cluster-pool-educates-operator"
+
+          # kubernetes-versions.sh lists the versions, and fails on a versions
+          # file it can't read.
+          helper=images/base-cluster-pod/kubernetes-versions.sh
+          versions="$("${helper}")"
+          kubernetes_versions='[]'
+          while read -r kubernetes_version; do
+            full_version="$("${helper}" "${kubernetes_version}" | sed -n 's/^full_version=//p')"
+            kubernetes_versions="$(jq --compact-output \
+              --arg version "${kubernetes_version}" \
+              --arg full_version "${full_version}" \
+              --arg image "${operator_image}/base-cluster-pod-kubernetes-${kubernetes_version//./-}" \
+              '. + [{version: $version, full_version: $full_version, image: $image}]' \
+              <<<"${kubernetes_versions}")"
+          done <<<"${versions}"
 
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             tag="${GITHUB_REF#refs/tags/}"
@@ -92,8 +119,8 @@ jobs:
 
           {
             echo "owner=${owner}"
-            echo "operator_image=${REGISTRY}/${owner}/cluster-pool-educates-operator"
-            echo "base_image=${REGISTRY}/${owner}/cluster-pool-educates-operator/base-cluster-pod"
+            echo "operator_image=${operator_image}"
+            echo "kubernetes_versions=${kubernetes_versions}"
             echo "charts=oci://${REGISTRY}/${owner}/charts"
             echo "release=${release}"
             echo "version=${version}"
@@ -143,17 +170,21 @@ jobs:
           [[ "${platforms}" == "linux/amd64,linux/arm64" ]] \
             || { echo "::error::${IMAGE}:${VERSION} holds ${platforms}, not linux/amd64,linux/arm64"; exit 1; }
 
-  # Each platform on a runner of its own architecture, with no QEMU: the
+  # One job for each Kubernetes version the versions file lists and each
+  # platform, each on a runner of its own architecture, with no QEMU: the
   # image downloads kind and kubectl for its architecture and preloads the
-  # kind node image of its platform, so a cross build would run those steps
-  # under emulation. build.sh pulls and saves the preload on each runner,
-  # and pushes the image by its digest alone; base-cluster-pod-manifest
-  # merges the digests and tags the manifest list.
+  # kind node image of its version and platform, so a cross build would run
+  # those steps under emulation. build.sh pulls and saves the preload on
+  # each runner, and pushes the image by its digest alone, which it uploads
+  # under a name of its version and architecture; base-cluster-pod-manifest
+  # merges each version's two digests and tags its manifest list.
   base-cluster-pod:
-    name: Build the base cluster pod image (${{ matrix.arch }})
+    name: Build the base cluster pod image of Kubernetes ${{ matrix.kubernetes.version }} (${{ matrix.arch }})
     needs: [gate, names]
     strategy:
       matrix:
+        kubernetes: ${{ fromJSON(needs.names.outputs.kubernetes_versions) }}
+        arch: [amd64, arm64]
         include:
           - arch: amd64
             runner: ubuntu-latest
@@ -194,7 +225,8 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/digests"
           images/base-cluster-pod/build.sh
         env:
-          IMAGE: ${{ needs.names.outputs.base_image }}
+          KUBERNETES_VERSION: ${{ matrix.kubernetes.version }}
+          IMAGE: ${{ matrix.kubernetes.image }}
           TARGET_PLATFORMS: linux/${{ matrix.arch }}
           BUILDER: ${{ steps.buildx.outputs.name }}
           PUSH: digest
@@ -202,28 +234,42 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: base-cluster-pod-digest-${{ matrix.arch }}
+          name: base-cluster-pod-digest-${{ matrix.kubernetes.version }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/${{ matrix.arch }}
           if-no-files-found: error
           retention-days: 1
 
+  # One job for each Kubernetes version, which publishes that version's
+  # image. Not fail-fast: one version's failure doesn't cancel another's
+  # publish halfway, and the chart, which follows them all, still waits.
   base-cluster-pod-manifest:
-    name: Publish the base cluster pod image
+    name: Publish the base cluster pod image of Kubernetes ${{ matrix.kubernetes.version }}
     needs: [names, base-cluster-pod]
+    strategy:
+      fail-fast: false
+      matrix:
+        kubernetes: ${{ fromJSON(needs.names.outputs.kubernetes_versions) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write # push to GHCR
     env:
-      IMAGE: ${{ needs.names.outputs.base_image }}
+      IMAGE: ${{ matrix.kubernetes.image }}
+      KUBERNETES_FULL_VERSION: ${{ matrix.kubernetes.full_version }}
       VERSION: ${{ needs.names.outputs.version }}
       RELEASE: ${{ needs.names.outputs.release }}
     steps:
+      # This version's two digests, by their exact names, each into a file
+      # named by its architecture.
       - uses: actions/download-artifact@v8
         with:
-          pattern: base-cluster-pod-digest-*
+          name: base-cluster-pod-digest-${{ matrix.kubernetes.version }}-amd64
           path: ${{ runner.temp }}/digests
-          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: base-cluster-pod-digest-${{ matrix.kubernetes.version }}-arm64
+          path: ${{ runner.temp }}/digests
 
       - uses: docker/setup-buildx-action@v4
 
@@ -243,23 +289,37 @@ jobs:
             tags+=(--tag "${IMAGE}:latest")
           fi
           sources=()
-          for file in "${RUNNER_TEMP}"/digests/*; do
-            sources+=("${IMAGE}@$(cat "${file}")")
+          for arch in amd64 arm64; do
+            digest="$(<"${RUNNER_TEMP}/digests/${arch}")"
+            sources+=("${IMAGE}@${digest}")
           done
           docker buildx imagetools create "${tags[@]}" "${sources[@]}"
 
-      - name: Confirm both architectures are present
+      # Each platform's image must carry the Kubernetes version label the
+      # versions file gives, which a pool's Platform administrator reads to
+      # learn the version its cluster runs.
+      - name: Confirm both architectures and their Kubernetes version
         run: |
           set -euo pipefail
           docker buildx imagetools inspect "${IMAGE}:${VERSION}"
-          platforms="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' \
-            | jq -r '[.manifests[] | select(.platform.architecture != "unknown") | .platform.os + "/" + .platform.architecture] | unique | join(",")')"
+          index="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}')"
+          platforms="$(jq -r '[.manifests[] | select(.platform.architecture != "unknown") | .platform.os + "/" + .platform.architecture] | unique | join(",")' <<<"${index}")"
           [[ "${platforms}" == "linux/amd64,linux/arm64" ]] \
             || { echo "::error::${IMAGE}:${VERSION} holds ${platforms}, not linux/amd64,linux/arm64"; exit 1; }
+          for platform in linux/amd64 linux/arm64; do
+            digest="$(jq -r --arg platform "${platform}" \
+              'first(.manifests[] | select(.platform.os + "/" + .platform.architecture == $platform) | .digest)' <<<"${index}")"
+            label="$(docker buildx imagetools inspect "${IMAGE}@${digest}" --format '{{json .Image}}' \
+              | jq -r '.config.Labels["dev.educates.cluster-pod.kubernetes-version"] // ""')"
+            [[ "${label}" == "${KUBERNETES_FULL_VERSION}" ]] \
+              || { echo "::error::${IMAGE}:${VERSION} for ${platform} is labelled Kubernetes ${label:-<none>}, not ${KUBERNETES_FULL_VERSION}"; exit 1; }
+            echo "${IMAGE}:${VERSION} for ${platform} is labelled Kubernetes ${label}."
+          done
 
   # Only tags produce a chart and a GitHub Release: a chart version is
-  # semver, and "main" is not. They follow both images, so a release never
-  # names an image that is not there.
+  # semver, and "main" is not. They follow the operator image and every
+  # version's base cluster pod image, so a release never names an image
+  # that is not there.
   chart:
     name: Publish the chart and the GitHub Release
     if: needs.names.outputs.release == 'true'
