@@ -112,9 +112,13 @@ case_ready() {
 # whatever the image. It must end OOMKilled while the pod stays ready, never
 # restarted, and the kind cluster keeps answering. The kernel may also kill
 # kubectl exec's own processes, which run with the pod's score, so each step
-# inside the pod is retried.
+# inside the pod is retried. While the pod is short of memory, the kind
+# node's containerd can be too slow to answer its kubelet, which then
+# reports the node NotReady, its container runtime down, until its next
+# status update, so the kind node has a minute to be Ready again.
 check_survives_out_of_memory() {
     local node_container=$CLUSTER_NAME-control-plane container_id node_image scope hog= events status out i
+    local node_wait node_deadline
     container_id=$(kc get pod "$current_pod" --output jsonpath='{.status.containerStatuses[0].containerID}')
     container_id=${container_id#*://}
     node_image=$(kc exec "$current_pod" -- printenv CLUSTER_POD_KIND_NODE_IMAGE) || node_image=
@@ -144,6 +148,15 @@ check_survives_out_of_memory() {
         sleep 2
     done
     out=$(in_client kubectl get nodes --no-headers 2>&1) || :
+    node_wait=$SECONDS
+    node_deadline=$((SECONDS + 60))
+    if ! grep -Eq "^$CLUSTER_NAME-control-plane +Ready " <<< "$out"; then
+        while ! grep -Eq "^$CLUSTER_NAME-control-plane +Ready " <<< "$out" && [ "$SECONDS" -lt "$node_deadline" ]; do
+            sleep 2
+            out=$(in_client kubectl get nodes --no-headers 2>&1) || :
+        done
+        out="$out, after $((SECONDS - node_wait)) s"
+    fi
     if [ "$hog" = "exited OOMKilled=true" ] && [ "$status" = "Running ready=True restarts=0 running" ] \
             && grep -Eq 'oom_kill [1-9][0-9]* oom_group_kill 0 kind node running' <<< "$events" \
             && grep -Eq "^$CLUSTER_NAME-control-plane +Ready " <<< "$out"; then
