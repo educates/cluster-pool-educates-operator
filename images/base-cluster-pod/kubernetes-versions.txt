@@ -2,7 +2,8 @@
 # line: the version, as 1.37; the kind node image the image preloads and
 # creates its kind cluster from, by its tag and its digest; and the version
 # of the kubectl the image carries. kubernetes-versions.sh reads this file
-# for build.sh, the Makefile and the by-hand harness.
+# for build.sh, the Makefile, the by-hand harness, and the release and
+# end-to-end workflows.
 #
 # The node images are those kind's release notes list for the kind release
 # the Dockerfile installs, pulled by the digest they give. kubectl is a

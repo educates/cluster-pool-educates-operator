@@ -1,8 +1,8 @@
 #!/bin/bash
 
 # Reads kubernetes-versions.txt, beside it, the Kubernetes versions a base
-# cluster pod image is built for, for build.sh, the Makefile and the
-# workflows.
+# cluster pod image is built for, for build.sh, the Makefile, the by-hand
+# harness, and the release and end-to-end workflows.
 #
 #   kubernetes-versions.sh            the versions the file lists, as 1.37,
 #                                     one a line, newest last
