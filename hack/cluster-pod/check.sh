@@ -115,10 +115,11 @@ case_ready() {
 # inside the pod is retried. While the pod is short of memory, the kind
 # node's containerd can be too slow to answer its kubelet, which then
 # reports the node NotReady, its container runtime down, until its next
-# status update, so the kind node has a minute to be Ready again.
+# status update, so a kind node that isn't Ready is read again for up to
+# 20 s, and the check says how long it took to be Ready.
 check_survives_out_of_memory() {
     local node_container=$CLUSTER_NAME-control-plane container_id node_image scope hog= events status out i
-    local node_wait node_deadline
+    local node_read_start node_ready=false node_reread=false
     container_id=$(kc get pod "$current_pod" --output jsonpath='{.status.containerStatuses[0].containerID}')
     container_id=${container_id#*://}
     node_image=$(kc exec "$current_pod" -- printenv CLUSTER_POD_KIND_NODE_IMAGE) || node_image=
@@ -147,19 +148,23 @@ check_survives_out_of_memory() {
         " 2> /dev/null | paste -sd ' ' -) && break
         sleep 2
     done
-    out=$(in_client kubectl get nodes --no-headers 2>&1) || :
-    node_wait=$SECONDS
-    node_deadline=$((SECONDS + 60))
-    if ! grep -Eq "^$CLUSTER_NAME-control-plane +Ready " <<< "$out"; then
-        while ! grep -Eq "^$CLUSTER_NAME-control-plane +Ready " <<< "$out" && [ "$SECONDS" -lt "$node_deadline" ]; do
-            sleep 2
-            out=$(in_client kubectl get nodes --no-headers 2>&1) || :
-        done
-        out="$out, after $((SECONDS - node_wait)) s"
+    node_read_start=$SECONDS
+    while :; do
+        out=$(in_client kubectl get nodes --no-headers 2>&1) || :
+        if grep -Eq "^$node_container +Ready " <<< "$out"; then
+            node_ready=true
+            break
+        fi
+        [ $((SECONDS - node_read_start)) -lt 20 ] || break
+        sleep 2
+        node_reread=true
+    done
+    if [ "$node_reread" = true ]; then
+        out="$out, after $((SECONDS - node_read_start)) s"
     fi
     if [ "$hog" = "exited OOMKilled=true" ] && [ "$status" = "Running ready=True restarts=0 running" ] \
             && grep -Eq 'oom_kill [1-9][0-9]* oom_group_kill 0 kind node running' <<< "$events" \
-            && grep -Eq "^$CLUSTER_NAME-control-plane +Ready " <<< "$out"; then
+            && [ "$node_ready" = true ]; then
         pass "at its memory limit the pod loses the process at fault alone: hog $hog, from $node_image; pod $status; $events; $out"
     else
         fail "at its memory limit the pod loses the process at fault alone: hog ${hog:-gone}, from ${node_image:-no CLUSTER_POD_KIND_NODE_IMAGE}; pod $status; ${events:-no cgroup events}; $out"
