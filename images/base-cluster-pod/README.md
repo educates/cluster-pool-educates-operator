@@ -141,10 +141,19 @@ does, ending with an error if Docker stops on its own. When a step fails
 it ends with an error, naming the phase in its log and in the pod's
 termination message. Docker's log is `/var/log/dockerd.log` in the pod.
 
-A cluster pod of this image is ready 29 to 35 s after its creation on
-the Educates local cluster, the image already on the node: Docker
-answers in under a second, loading the kind node image takes about 3.5 s
-and creating the cluster about 26 s.
+A cluster pod is ready about half a minute after its creation on the
+Educates local cluster, the image already on the node, and the three
+images take the same time, within the spread of one image's own pods.
+Docker answers in under a second, and the rest goes to loading the kind
+node image and creating the cluster. Over pods created one at a time,
+the median and range of the time to ready, and the median of each of
+the two long phases, are:
+
+| Image | Pods | Ready after its creation | Loading the kind node image | Creating the cluster |
+| --- | --- | --- | --- | --- |
+| 1.35, `kindest/node:v1.35.8` | 8 | 31 s, from 29 to 37 s | 3.7 s | 26.0 s |
+| 1.36, `kindest/node:v1.36.4` | 8 | 31 s, from 29 to 33 s | 3.4 s | 26.0 s |
+| 1.37, `kindest/node:v1.37.0` | 20 | 31 s, from 29 to 37 s | 3.7 s | 26.4 s |
 
 ## Its settings
 
