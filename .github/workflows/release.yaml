@@ -64,19 +64,19 @@ jobs:
 
   # The names and the version every publishing job uses, derived once.
   #
-  # kubernetes_versions is a JSON list of the Kubernetes versions the base
-  # images' versions file lists, newest last, which the base images' jobs
-  # take as their matrix. Each entry is a version, as 1.37; its full
-  # version, as v1.37.0, the label its image must carry; and its image's
-  # repository, base-cluster-pod-kubernetes-<major>-<minor> under the
-  # operator image's.
+  # base_images is a JSON list of the base cluster pod images, one for each
+  # Kubernetes version the base images' versions file lists, newest last,
+  # which the base images' jobs take as their matrix. Each entry is a base
+  # image's Kubernetes version, as 1.37; its full Kubernetes version, as
+  # v1.37.0, the label the image must carry; and the image's repository,
+  # base-cluster-pod-kubernetes-<major>-<minor> under the operator image's.
   names:
     name: Derive names and version
     runs-on: ubuntu-latest
     outputs:
       owner: ${{ steps.vars.outputs.owner }}
       operator_image: ${{ steps.vars.outputs.operator_image }}
-      kubernetes_versions: ${{ steps.vars.outputs.kubernetes_versions }}
+      base_images: ${{ steps.vars.outputs.base_images }}
       charts: ${{ steps.vars.outputs.charts }}
       release: ${{ steps.vars.outputs.release }}
       version: ${{ steps.vars.outputs.version }}
@@ -94,16 +94,16 @@ jobs:
           # settings, and fails on a versions file it can't read.
           helper=images/base-cluster-pod/kubernetes-versions.sh
           versions="$("${helper}")"
-          kubernetes_versions='[]'
+          base_images='[]'
           while read -r kubernetes_version; do
-            full_version="$("${helper}" "${kubernetes_version}" full_version)"
+            kubernetes_full_version="$("${helper}" "${kubernetes_version}" full_version)"
             image_name="$("${helper}" "${kubernetes_version}" image_name)"
-            kubernetes_versions="$(jq --compact-output \
-              --arg version "${kubernetes_version}" \
-              --arg full_version "${full_version}" \
-              --arg image "${operator_image}/${image_name}" \
-              '. + [{version: $version, full_version: $full_version, image: $image}]' \
-              <<<"${kubernetes_versions}")"
+            base_images="$(jq --compact-output \
+              --arg kubernetes_version "${kubernetes_version}" \
+              --arg kubernetes_full_version "${kubernetes_full_version}" \
+              --arg repository "${operator_image}/${image_name}" \
+              '. + [{$kubernetes_version, $kubernetes_full_version, $repository}]' \
+              <<<"${base_images}")"
           done <<<"${versions}"
 
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
@@ -121,7 +121,7 @@ jobs:
           {
             echo "owner=${owner}"
             echo "operator_image=${operator_image}"
-            echo "kubernetes_versions=${kubernetes_versions}"
+            echo "base_images=${base_images}"
             echo "charts=oci://${REGISTRY}/${owner}/charts"
             echo "release=${release}"
             echo "version=${version}"
@@ -180,11 +180,11 @@ jobs:
   # under a name of its version and architecture; base-cluster-pod-manifest
   # merges each version's two digests and tags its manifest list.
   base-cluster-pod:
-    name: Build the base cluster pod image of Kubernetes ${{ matrix.kubernetes.version }} (${{ matrix.arch }})
+    name: Build the base cluster pod image of Kubernetes ${{ matrix.base_image.kubernetes_version }} (${{ matrix.arch }})
     needs: [gate, names]
     strategy:
       matrix:
-        kubernetes: ${{ fromJSON(needs.names.outputs.kubernetes_versions) }}
+        base_image: ${{ fromJSON(needs.names.outputs.base_images) }}
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -227,8 +227,8 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/digests"
           images/base-cluster-pod/build.sh
         env:
-          KUBERNETES_VERSION: ${{ matrix.kubernetes.version }}
-          IMAGE: ${{ matrix.kubernetes.image }}
+          KUBERNETES_VERSION: ${{ matrix.base_image.kubernetes_version }}
+          IMAGE: ${{ matrix.base_image.repository }}
           TARGET_PLATFORMS: linux/${{ matrix.arch }}
           BUILDER: ${{ steps.buildx.outputs.name }}
           PUSH: digest
@@ -236,7 +236,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: base-cluster-pod-digest-${{ matrix.kubernetes.version }}-${{ matrix.arch }}
+          name: base-cluster-pod-digest-${{ matrix.base_image.kubernetes_version }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/${{ matrix.arch }}
           if-no-files-found: error
           retention-days: 1
@@ -245,19 +245,19 @@ jobs:
   # image. Not fail-fast: one version's failure doesn't cancel another's
   # publish halfway, and the chart, which follows them all, still waits.
   base-cluster-pod-manifest:
-    name: Publish the base cluster pod image of Kubernetes ${{ matrix.kubernetes.version }}
+    name: Publish the base cluster pod image of Kubernetes ${{ matrix.base_image.kubernetes_version }}
     needs: [names, base-cluster-pod]
     strategy:
       fail-fast: false
       matrix:
-        kubernetes: ${{ fromJSON(needs.names.outputs.kubernetes_versions) }}
+        base_image: ${{ fromJSON(needs.names.outputs.base_images) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write # push to GHCR
     env:
-      IMAGE: ${{ matrix.kubernetes.image }}
-      KUBERNETES_FULL_VERSION: ${{ matrix.kubernetes.full_version }}
+      IMAGE: ${{ matrix.base_image.repository }}
+      KUBERNETES_FULL_VERSION: ${{ matrix.base_image.kubernetes_full_version }}
       VERSION: ${{ needs.names.outputs.version }}
       RELEASE: ${{ needs.names.outputs.release }}
     steps:
@@ -265,12 +265,12 @@ jobs:
       # named by its architecture.
       - uses: actions/download-artifact@v8
         with:
-          name: base-cluster-pod-digest-${{ matrix.kubernetes.version }}-amd64
+          name: base-cluster-pod-digest-${{ matrix.base_image.kubernetes_version }}-amd64
           path: ${{ runner.temp }}/digests
 
       - uses: actions/download-artifact@v8
         with:
-          name: base-cluster-pod-digest-${{ matrix.kubernetes.version }}-arm64
+          name: base-cluster-pod-digest-${{ matrix.base_image.kubernetes_version }}-arm64
           path: ${{ runner.temp }}/digests
 
       - uses: docker/setup-buildx-action@v4

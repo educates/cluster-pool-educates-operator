@@ -33,7 +33,7 @@ jobs:
   # kubernetes_versions is a JSON list of the Kubernetes versions the base
   # images' versions file lists, as 1.37, newest last, which the end-to-end
   # job takes as its matrix.
-  versions:
+  kubernetes-versions:
     name: Derive the Kubernetes versions
     runs-on: ubuntu-latest
     outputs:
@@ -64,11 +64,11 @@ jobs:
   # cancel another's run, so a run shows every version that fails.
   kind:
     name: make e2e of Kubernetes ${{ matrix.kubernetes_version }}
-    needs: versions
+    needs: kubernetes-versions
     strategy:
       fail-fast: false
       matrix:
-        kubernetes_version: ${{ fromJSON(needs.versions.outputs.kubernetes_versions) }}
+        kubernetes_version: ${{ fromJSON(needs.kubernetes-versions.outputs.kubernetes_versions) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
