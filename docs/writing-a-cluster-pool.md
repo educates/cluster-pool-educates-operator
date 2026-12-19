@@ -39,9 +39,9 @@ run in the cluster pods' namespace, which the chart creates,
 `cluster-pool-pods` unless `clusterPods.namespace` names another.
 
 Applied, this pool starts one cluster pod of the base image of
-Kubernetes 1.37, which becomes warm once its kind cluster is up. A second one starts only when a
-claim takes the first, so that one stays warm while the claimed one runs,
-and no third one ever starts while two exist.
+Kubernetes 1.37, which becomes warm once its kind cluster is up. A second
+one starts only when a claim takes the first, so that one stays warm
+while the claimed one runs, and no third one ever starts while two exist.
 
 ## The fields
 
