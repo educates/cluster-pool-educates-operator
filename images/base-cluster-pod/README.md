@@ -93,16 +93,41 @@ docker image inspect --format '{{json .Config.Labels}}' \
     localhost:5001/cluster-pool/base-cluster-pod-kubernetes-1-37:latest
 ```
 
-## The published image
+## The published images
 
-GitHub Actions publish the image at
-`ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod`
-for amd64 and arm64: `:main` from each push to `main`, and from a `v*`
-tag that version, which the operator's release shares, and `:latest`.
-Each platform is built natively, on a runner of its architecture, by
-`build.sh` with `PUSH=digest`, so that its preloaded images are its own,
-and a last job merges the two digests into one manifest list, with no
-emulation.
+GitHub Actions publish an image for each version the versions file
+lists, under `ghcr.io/educates/cluster-pool-educates-operator/`, each a
+manifest list of `linux/amd64` and `linux/arm64`:
+
+| Image | Kubernetes version |
+| --- | --- |
+| `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-35` | `v1.35.8` |
+| `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-36` | `v1.36.4` |
+| `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-37` | `v1.37.0` |
+
+Each is tagged `:main` from each push to `main`, and from a `v*` tag as
+that version, which the operator's release shares, and as `:latest`.
+Each platform's image carries the two labels above, its Kubernetes
+version and its kind node image:
+
+```sh
+docker buildx imagetools inspect --format '{{json .Image}}' \
+    ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-37:latest \
+  | jq '.["linux/amd64"].config.Labels'
+```
+
+Each version is built on each platform natively, on a runner of its
+architecture, by `build.sh` with `KUBERNETES_VERSION` and `PUSH=digest`,
+so that its preloaded image is its own, with no emulation. A job for each
+version then merges its two digests into one manifest list, and fails the
+release unless the list holds both platforms and each platform's image
+carries the `dev.educates.cluster-pod.kubernetes-version` label the
+versions file gives for it.
+
+`ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod`, the
+base image of v0.1.0, of Kubernetes 1.35, is no longer published from
+v0.2.0: the three images replace it. Its tags, `v0.1.0`, `:latest` and
+`:main`, stay as they are, and nothing updates them.
 
 ## What it does
 
