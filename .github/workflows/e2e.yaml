@@ -76,9 +76,11 @@ jobs:
         with:
           version: v4.3.3
 
-      # The base image's build.sh saves its preloaded images with docker save
-      # --platform, which keeps an image's index only with the containerd
-      # image store, the store local work uses.
+      # The base image's build.sh saves one platform of its version's kind
+      # node image, an image of several platforms, with docker save
+      # --platform, which needs the containerd image store, the store local
+      # work uses. The archive holds that platform's manifest alone, not the
+      # node image's index.
       - uses: docker/setup-docker-action@v5
         with:
           daemon-config: |
