@@ -46,8 +46,15 @@ jobs:
           set -euo pipefail
           # kubernetes-versions.sh lists the versions, and fails on a versions
           # file it can't read.
-          versions="$(images/base-cluster-pod/kubernetes-versions.sh)"
-          kubernetes_versions="$(jq --raw-input . <<<"${versions}" | jq --slurp --compact-output .)"
+          helper=images/base-cluster-pod/kubernetes-versions.sh
+          versions="$("${helper}")"
+          kubernetes_versions='[]'
+          while read -r kubernetes_version; do
+            kubernetes_versions="$(jq --compact-output \
+              --arg version "${kubernetes_version}" \
+              '. + [$version]' \
+              <<<"${kubernetes_versions}")"
+          done <<<"${versions}"
           echo "kubernetes_versions=${kubernetes_versions}" >>"${GITHUB_OUTPUT}"
 
   # One job for each Kubernetes version, which runs the suite on cluster

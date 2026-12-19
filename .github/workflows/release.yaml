@@ -90,17 +90,18 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           operator_image="${REGISTRY}/${owner}/cluster-pool-educates-operator"
 
-          # kubernetes-versions.sh lists the versions, and fails on a versions
-          # file it can't read.
+          # kubernetes-versions.sh lists the versions and gives each one's
+          # settings, and fails on a versions file it can't read.
           helper=images/base-cluster-pod/kubernetes-versions.sh
           versions="$("${helper}")"
           kubernetes_versions='[]'
           while read -r kubernetes_version; do
-            full_version="$("${helper}" "${kubernetes_version}" | sed -n 's/^full_version=//p')"
+            full_version="$("${helper}" "${kubernetes_version}" full_version)"
+            image_name="$("${helper}" "${kubernetes_version}" image_name)"
             kubernetes_versions="$(jq --compact-output \
               --arg version "${kubernetes_version}" \
               --arg full_version "${full_version}" \
-              --arg image "${operator_image}/base-cluster-pod-kubernetes-${kubernetes_version//./-}" \
+              --arg image "${operator_image}/${image_name}" \
               '. + [{version: $version, full_version: $full_version, image: $image}]' \
               <<<"${kubernetes_versions}")"
           done <<<"${versions}"

@@ -147,11 +147,11 @@ E2E_KUBECONFIG ?= $(LOCALBIN)/e2e/kubeconfig
 # 1.37, one images/base-cluster-pod/kubernetes-versions.txt lists: by
 # default the newest it lists. The e2e kind cluster, where the operator
 # runs, is kind's default whatever the version.
-E2E_KUBERNETES_VERSION ?= $(lastword $(shell images/base-cluster-pod/kubernetes-versions.sh))
+E2E_KUBERNETES_VERSION ?= $(shell images/base-cluster-pod/kubernetes-versions.sh newest version)
 # The images the suite runs, built for the host's platform and loaded into
 # the kind cluster by kind, never pushed.
 E2E_OPERATOR_IMG ?= cluster-pool/operator:e2e
-E2E_CLUSTER_POD_IMG ?= cluster-pool/base-cluster-pod-kubernetes-$(subst .,-,$(E2E_KUBERNETES_VERSION)):e2e
+E2E_CLUSTER_POD_IMG ?= cluster-pool/$(shell images/base-cluster-pod/kubernetes-versions.sh "$(E2E_KUBERNETES_VERSION)" image_name):e2e
 # 1 keeps the kind cluster once make e2e ends, passed or failed, for a look
 # or for make test-e2e to run the suite again. Otherwise make e2e deletes it.
 E2E_KEEP_CLUSTER ?= 0

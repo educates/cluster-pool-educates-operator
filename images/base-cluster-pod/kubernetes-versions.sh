@@ -4,19 +4,28 @@
 # cluster pod image is built for, for build.sh, the Makefile, the by-hand
 # harness, and the release and end-to-end workflows.
 #
-#   kubernetes-versions.sh            the versions the file lists, as 1.37,
-#                                     one a line, newest last
-#   kubernetes-versions.sh <version>  that version's settings, one
-#                                     <name>=<value> a line: full_version,
-#                                     the Kubernetes version of its node
-#                                     image, as v1.37.0; kind_node_image, the
-#                                     node image by its tag and digest; and
-#                                     kubectl_version
+#   kubernetes-versions.sh                   the versions the file lists, as
+#                                            1.37, one a line, newest last
+#   kubernetes-versions.sh <version>         that version's settings, one
+#                                            <name>=<value> a line
+#   kubernetes-versions.sh <version> <name>  that version's setting <name>,
+#                                            its value alone
+#
+# <version> is a version the file lists, or newest, the newest it lists.
+# Its settings:
+#
+#   version          the version, as 1.37
+#   full_version     the Kubernetes version of its kind node image, as
+#                    v1.37.0
+#   image_name       the name of its base cluster pod image, as
+#                    base-cluster-pod-kubernetes-1-37, with no registry
+#   kind_node_image  its kind node image, by its tag and digest
+#   kubectl_version  the version of the kubectl its image carries
 #
 # It fails, naming the line, when a line of the file isn't a version, a
 # kind node image of that version by its tag and digest, and a kubectl of
-# that version; and, naming the versions the file lists, when <version>
-# isn't one of them.
+# that version; naming the versions the file lists, when <version> isn't
+# one of them; and naming the settings, when <name> isn't one of them.
 
 set -euo pipefail
 
@@ -74,13 +83,17 @@ case $# in
     0)
         printf '%s\n' "$versions"
         ;;
-    1)
+    1 | 2)
+        wanted=$1
+        if [ "$wanted" = newest ]; then
+            wanted=${versions##*$'\n'}
+        fi
         # The version's line, its version compared as text, so that neither
         # 1.370 nor 01.37 is 1.37.
         line=
-        if [[ $1 =~ $version_pattern ]]; then
+        if [[ $wanted =~ $version_pattern ]]; then
             while read -r version image kubectl; do
-                if [ "$version" = "$1" ]; then
+                if [ "$version" = "$wanted" ]; then
                     line="$version $image $kubectl"
                 fi
             done <<< "$all"
@@ -89,12 +102,25 @@ case $# in
             || die "${file##*/} lists no Kubernetes version $1, only $(paste -sd, - <<< "$versions" | sed 's/,/, /g')."
         read -r version image kubectl <<< "$line"
         name=${image%@sha256:*}
-        printf 'full_version=%s\n' "${name##*:}"
-        printf 'kind_node_image=%s\n' "$image"
-        printf 'kubectl_version=%s\n' "$kubectl"
+        settings="version=$version
+full_version=${name##*:}
+image_name=base-cluster-pod-kubernetes-${version//./-}
+kind_node_image=$image
+kubectl_version=$kubectl"
+        if [ $# = 1 ]; then
+            printf '%s\n' "$settings"
+            exit 0
+        fi
+        while IFS== read -r name value; do
+            if [ "$name" = "$2" ]; then
+                printf '%s\n' "$value"
+                exit 0
+            fi
+        done <<< "$settings"
+        die "$2 isn't a setting, only $(cut -d= -f1 <<< "$settings" | paste -sd, - | sed 's/,/, /g')."
         ;;
     *)
-        echo "Usage: $0 [<version>]" >&2
+        echo "Usage: $0 [<version> [<name>]]" >&2
         exit 2
         ;;
 esac

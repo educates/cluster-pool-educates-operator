@@ -37,22 +37,21 @@ cd "$(dirname "$0")"
 
 VERSIONS_FILE=kubernetes-versions.txt
 
-# The version's settings, which kubernetes-versions.sh reads from the
-# versions file, failing, naming the versions it lists, for one it doesn't.
-if [ -z "${KUBERNETES_VERSION:-}" ]; then
-    versions=$(./kubernetes-versions.sh)
-    KUBERNETES_VERSION=${versions##*$'\n'}
-fi
-settings=$(./kubernetes-versions.sh "$KUBERNETES_VERSION")
+# The version's settings, or the newest version's, which
+# kubernetes-versions.sh reads from the versions file, failing, naming the
+# versions it lists, for one it doesn't.
+settings=$(./kubernetes-versions.sh "${KUBERNETES_VERSION:-newest}")
 while IFS== read -r name value; do
     case "$name" in
+        version) KUBERNETES_VERSION=$value ;;
         full_version) full_version=$value ;;
+        image_name) image_name=$value ;;
         kind_node_image) kind_node_image=$value ;;
         kubectl_version) kubectl_version=$value ;;
     esac
 done <<< "$settings"
 
-IMAGE=${IMAGE:-localhost:5001/cluster-pool/base-cluster-pod-kubernetes-${KUBERNETES_VERSION//./-}:latest}
+IMAGE=${IMAGE:-localhost:5001/cluster-pool/$image_name:latest}
 TARGET_PLATFORMS=${TARGET_PLATFORMS:-$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')}
 BUILDER=${BUILDER:-$(docker context show)}
 PUSH=${PUSH:-1}

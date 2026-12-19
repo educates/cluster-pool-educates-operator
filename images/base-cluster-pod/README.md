@@ -27,11 +27,18 @@ and `v1.37.0`.
 
 `kubernetes-versions.sh` reads the file for `build.sh`, the Makefile, the
 by-hand harness, and the release and end-to-end workflows. Run alone, it
-lists the versions, newest last; given a version, it prints that
-version's settings, one `<name>=<value>` a line: `full_version`, as
-`v1.37.0`, `kind_node_image` and `kubectl_version`. It fails, naming the
-line, when a line isn't a version, a node image of that version by its
-tag and digest, and a kubectl of that version.
+lists the versions, newest last. Given a version, or `newest` for the
+newest, it prints that version's settings, one `<name>=<value>` a line:
+`version`, as `1.37`; `full_version`, as `v1.37.0`; `image_name`, its
+image's name, as `base-cluster-pod-kubernetes-1-37`; `kind_node_image`;
+and `kubectl_version`. Given a setting's name after the version, it
+prints that setting's value alone. It fails, naming the line, when a
+line isn't a version, a node image of that version by its tag and
+digest, and a kubectl of that version.
+
+```sh
+./kubernetes-versions.sh newest image_name   # base-cluster-pod-kubernetes-1-37
+```
 
 To add a version, add its line: the node image that kind's release notes
 list for it, for the kind release the Dockerfile installs, by the digest

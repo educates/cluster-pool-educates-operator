@@ -17,8 +17,8 @@ CONTEXT=${CONTEXT:?must name the kube context of the cluster to run cluster pods
 # image of the newest Kubernetes version its versions file lists.
 NAMESPACE=${NAMESPACE:-cluster-pod-check}
 if [ -z "${IMAGE:-}" ]; then
-    newest_version=$("$TOOLS_DIR/../../images/base-cluster-pod/kubernetes-versions.sh" | tail -n 1)
-    IMAGE=localhost:5001/cluster-pool/base-cluster-pod-kubernetes-${newest_version//./-}:latest
+    image_name=$("$TOOLS_DIR/../../images/base-cluster-pod/kubernetes-versions.sh" newest image_name)
+    IMAGE=localhost:5001/cluster-pool/$image_name:latest
 fi
 
 # What the operator gives every cluster pod: the kind cluster's name and the
