@@ -1,2 +1,3 @@
-# The preloaded images build.sh saves, one directory a platform.
-/preload/*/
+# The preloaded kind node images build.sh saves, one directory a version and
+# platform.
+/preload/

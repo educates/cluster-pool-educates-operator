@@ -1,38 +1,97 @@
-# The base cluster pod image
+# The base cluster pod images
 
-The cluster pod image every kind of cluster builds on. Given what the
-operator gives a cluster pod, it runs Docker, listening with TLS, and in
-that Docker a kind cluster whose API server presents a certificate signed
-by the CA the pod is given. It installs nothing. The
+The cluster pod images every kind of cluster builds on, one for each
+Kubernetes version `kubernetes-versions.txt` lists, all built from this
+directory's one Dockerfile and entrypoint. Given what the operator gives
+a cluster pod, each runs Docker, listening with TLS, and in that Docker a
+kind cluster of its Kubernetes version whose API server presents a
+certificate signed by the CA the pod is given. It installs nothing. The
 [cluster pod image contract](../../docs/cluster-pod-image-contract.md)
 says what the pod is given, what an image must do, and how to build an
-image for a kind of cluster on this one.
+image for a kind of cluster on one of these.
+
+## Its Kubernetes versions
+
+Each image preloads its own version's kind node image alone, creates its
+kind cluster from it without pulling, and carries kubectl of its version,
+the one install hooks run. `kubernetes-versions.txt` lists the versions,
+one a line, with comments and blank lines allowed: the version, as
+`1.37`; its kind node image, by its tag and its digest; and its kubectl
+version. It lists 1.35, 1.36 and 1.37, with the node images kind
+v0.33.0's release notes give for them, `kindest/node:v1.35.8`, `v1.36.4`
+and `v1.37.0`.
+
+```text
+1.37 docker.io/kindest/node:v1.37.0@sha256:a1ed56cf... v1.37.4
+```
+
+`kubernetes-versions.sh` reads the file for `build.sh`, the Makefile and
+the by-hand harness. Run alone, it lists the versions, newest last; given
+a version, it prints that version's settings, one `<name>=<value>` a
+line: `full_version`, as `v1.37.0`, `kind_node_image` and
+`kubectl_version`. It fails, naming the line, when a line isn't a
+version, a node image of that version by its tag and digest, and a
+kubectl of that version.
+
+To add a version, add its line: the node image that kind's release notes
+list for it, for the kind release the Dockerfile installs, by the digest
+they give, since they say a node image must be pulled by its digest to
+get the one built for that release; and a kubectl release of the same
+version. To drop a version, remove its line. A new kind release, in the
+Dockerfile's `KIND_VERSION`, comes with node images of its own, so each
+line's node image moves to the one its release notes give. The newest
+version is the default of `build.sh`, of `make e2e` and of the by-hand
+harness, so adding a newer one moves their default to it.
 
 ## Build it
 
 ```sh
-./build.sh
+./build.sh                            # the newest version
+KUBERNETES_VERSION=1.35 ./build.sh
 ```
 
-`build.sh` pulls the images of `preload/docker-images.txt`, the kind node
-image alone, for the Docker server's platform, saves them into
-`preload/<os>-<arch>/docker-images.tar`, which Git ignores, builds the
-image for that platform only, and pushes it to
-`localhost:5001/cluster-pool/base-cluster-pod:latest`, the Educates local
-cluster's registry. It saves the archive again only when the list is
-newer.
+`build.sh` builds the image of the version `KUBERNETES_VERSION` names,
+or of the newest version the file lists when it is unset, and fails at
+once, naming the versions the file lists, for one it doesn't. It pulls
+that version's kind node image, by its digest, for the Docker server's
+platform, saves it into `preload/<version>/<os>-<arch>/kind-node-image.tar`,
+which Git ignores, builds the image for that platform only, and pushes it
+to the Educates local cluster's registry as
+`localhost:5001/cluster-pool/base-cluster-pod-kubernetes-<major>-<minor>:latest`:
+`localhost:5001/cluster-pool/base-cluster-pod-kubernetes-1-37:latest` for
+1.37. Each version's archive is its own, and is saved again only when the
+versions file is newer.
 
 | Variable | Default | What it changes |
 | --- | --- | --- |
-| `IMAGE` | `localhost:5001/cluster-pool/base-cluster-pod:latest` | The image's name; with `PUSH=digest`, its repository alone, with no tag |
+| `KUBERNETES_VERSION` | The newest version the file lists | The Kubernetes version to build, as `1.37`, one the file lists |
+| `IMAGE` | `localhost:5001/cluster-pool/base-cluster-pod-kubernetes-<major>-<minor>:latest`, of the version built | The image's name; with `PUSH=digest`, its repository alone, with no tag |
 | `TARGET_PLATFORMS` | The Docker server's platform | The platforms to build for, separated by commas, such as `linux/amd64,linux/arm64`; each platform but the host's builds under emulation |
 | `BUILDER` | The current Docker context's | The buildx builder; `PUSH=digest` needs one of the docker-container driver, as `docker buildx create` makes |
 | `PUSH` | `1` | `0` builds without pushing; `digest` pushes the image to the repository by its digest alone, with no tag, and writes the digest to `DIGEST_FILE` |
 | `DIGEST_FILE` | None | With `PUSH=digest`, the file the pushed image's digest is written to |
 
-It needs Docker with the containerd image store, whose `docker save`
-keeps an image's index and saves one platform of it, and whose image store
-takes an image of several platforms.
+It needs Docker with the containerd image store, whose `docker save
+--platform` saves one platform of an image, and whose image store takes
+an image of several platforms. The archive holds that platform's manifest
+in place of the index the versions file's digest names, so the image a
+cluster pod loads answers to the node image's tag, which the image names
+in its settings.
+
+## Its labels
+
+Each image names its Kubernetes version and its kind node image in two
+labels, which an image built on it inherits:
+
+| Label | What it is | For 1.37 |
+| --- | --- | --- |
+| `dev.educates.cluster-pod.kubernetes-version` | The full Kubernetes version of its kind cluster | `v1.37.0` |
+| `dev.educates.cluster-pod.kind-node-image` | The kind node image it preloads, by its tag and its digest | `docker.io/kindest/node:v1.37.0@sha256:a1ed56cf...` |
+
+```sh
+docker image inspect --format '{{json .Config.Labels}}' \
+    localhost:5001/cluster-pool/base-cluster-pod-kubernetes-1-37:latest
+```
 
 ## The published image
 
@@ -51,7 +110,8 @@ emulation.
 order:
 
 1. Fails unless the node runs cgroup v2, and unless the four variables
-   the contract names are set.
+   the contract names and `CLUSTER_POD_KIND_NODE_IMAGE`, which the image
+   sets, are set.
 2. Enters a cgroup namespace rooted at the container's own cgroup and
    mounts cgroup2 again, so that Docker's containers go under the pod's
    cgroup, where the kubelet counts and limits them.
@@ -66,11 +126,11 @@ order:
    local cluster's `172.18`, and the `10.96` and `10.244` ranges of both
    the outer and the kind cluster.
 5. Loads every archive of `/opt/cluster-pod/preload/docker/` into Docker.
-6. Creates the kind cluster from `/usr/local/lib/cluster-pod/kind-config.yaml`,
-   with the contract's name, API server address and port, certificate
-   names and CA mounts set over it, and checks that the API server
-   presents a certificate for the Service's DNS name signed by the given
-   CA.
+6. Creates the kind cluster from `/usr/local/lib/cluster-pod/kind-config.yaml`
+   and the kind node image `CLUSTER_POD_KIND_NODE_IMAGE` names, with the
+   contract's name, API server address and port, certificate names and
+   CA mounts set over it, and checks that the API server presents a
+   certificate for the Service's DNS name signed by the given CA.
 7. Runs each file of `/usr/local/lib/cluster-pod/install.d/`, the install
    hook, empty in this image.
 8. Writes `/run/cluster-pod/ready`, the readiness probe's marker.
@@ -93,7 +153,7 @@ these, which keep their defaults otherwise.
 
 | Variable | Default | What it is |
 | --- | --- | --- |
-| `CLUSTER_POD_KIND_NODE_IMAGE` | `docker.io/kindest/node:v1.35.0` | The kind node image the cluster is created from, which must be preloaded |
+| `CLUSTER_POD_KIND_NODE_IMAGE` | The kind node image the image preloads, by its tag, as `docker.io/kindest/node:v1.37.0` for 1.37 | The kind node image the cluster is created from, which must be preloaded |
 | `CLUSTER_POD_DOCKER_BRIDGE_IP` | `10.219.0.1/24` | Docker's default bridge |
 | `CLUSTER_POD_DOCKER_ADDRESS_POOL` | `base=10.220.0.0/16,size=24` | Where Docker's other networks, kind's among them, come from |
 | `CLUSTER_POD_DOCKER_MTU` | `1400` | The MTU of Docker's networks, the one Educates gives a session's Docker |
