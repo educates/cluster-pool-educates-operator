@@ -107,16 +107,19 @@ case_ready() {
 # At the pod's memory limit the kernel kills the process at fault, not the
 # whole container. A container of the pod's Docker reads /dev/zero into
 # memory, with no limit of its own and the highest out-of-memory score, as a
-# BestEffort pod of the kind cluster has. It must end OOMKilled while the pod
-# stays ready, never restarted, and the kind cluster keeps answering. The
-# kernel may also kill kubectl exec's own processes, which run with the
-# pod's score, so each step inside the pod is retried.
+# BestEffort pod of the kind cluster has. It runs from the kind node image
+# the pod names in CLUSTER_POD_KIND_NODE_IMAGE, the one its Docker holds
+# whatever the image. It must end OOMKilled while the pod stays ready, never
+# restarted, and the kind cluster keeps answering. The kernel may also kill
+# kubectl exec's own processes, which run with the pod's score, so each step
+# inside the pod is retried.
 check_survives_out_of_memory() {
-    local node_container=$CLUSTER_NAME-control-plane container_id scope hog= events status out i
+    local node_container=$CLUSTER_NAME-control-plane container_id node_image scope hog= events status out i
     container_id=$(kc get pod "$current_pod" --output jsonpath='{.status.containerStatuses[0].containerID}')
     container_id=${container_id#*://}
+    node_image=$(kc exec "$current_pod" -- printenv CLUSTER_POD_KIND_NODE_IMAGE) || node_image=
     kc exec "$current_pod" -- docker run --detach --name memory-hog --oom-score-adj 1000 \
-        --entrypoint tail docker.io/kindest/node:v1.35.0 /dev/zero > /dev/null 2>&1 || :
+        --entrypoint tail "$node_image" /dev/zero > /dev/null 2>&1 || :
     for i in $(seq 60); do
         hog=$(kc exec "$current_pod" -- \
             docker inspect --format '{{.State.Status}} OOMKilled={{.State.OOMKilled}}' memory-hog 2> /dev/null) || hog=
@@ -144,9 +147,9 @@ check_survives_out_of_memory() {
     if [ "$hog" = "exited OOMKilled=true" ] && [ "$status" = "Running ready=True restarts=0 running" ] \
             && grep -Eq 'oom_kill [1-9][0-9]* oom_group_kill 0 kind node running' <<< "$events" \
             && grep -Eq "^$CLUSTER_NAME-control-plane +Ready " <<< "$out"; then
-        pass "at its memory limit the pod loses the process at fault alone: hog $hog; pod $status; $events; $out"
+        pass "at its memory limit the pod loses the process at fault alone: hog $hog, from $node_image; pod $status; $events; $out"
     else
-        fail "at its memory limit the pod loses the process at fault alone: hog ${hog:-gone}; pod $status; ${events:-no cgroup events}; $out"
+        fail "at its memory limit the pod loses the process at fault alone: hog ${hog:-gone}, from ${node_image:-no CLUSTER_POD_KIND_NODE_IMAGE}; pod $status; ${events:-no cgroup events}; $out"
     fi
 }
 
