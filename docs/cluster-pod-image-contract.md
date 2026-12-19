@@ -148,7 +148,7 @@ cluster needs the cluster created differently, a kind configuration.
 
 ```dockerfile
 # The base image it builds on: a released one, or a local build such as
-# localhost:5001/cluster-pool/base-cluster-pod:latest.
+# localhost:5001/cluster-pool/base-cluster-pod-kubernetes-1-37:latest.
 ARG BASE_IMAGE=ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod:main
 
 FROM ${BASE_IMAGE}

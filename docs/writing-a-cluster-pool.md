@@ -21,7 +21,7 @@ spec:
   warm: 1
   maximum: 2
   template:
-    image: localhost:5001/cluster-pool/base-cluster-pod:latest
+    image: localhost:5001/cluster-pool/base-cluster-pod-kubernetes-1-37:latest
     imagePullPolicy: IfNotPresent
     resources:
       requests:
