@@ -185,7 +185,11 @@ code, runs the envtest suite and golangci-lint, and lints and renders the
 chart with `make chart-lint`. GitHub Actions run it on every pull request
 and push to `main`, in `.github/workflows/ci.yaml`, and run the
 end-to-end suite, `make e2e`, on `main` and on `v*` tags, in
-`.github/workflows/e2e.yaml`.
+`.github/workflows/e2e.yaml`. That workflow runs it once for each
+Kubernetes version `kubernetes-versions.txt` lists, in parallel, each in
+a job named by its version with a kind cluster of its own, and one
+version's failure doesn't cancel the others', so a run shows every
+version that fails.
 
 `.github/workflows/release.yaml` runs the gate again, then publishes to
 GHCR:
