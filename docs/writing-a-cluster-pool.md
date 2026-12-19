@@ -38,8 +38,8 @@ A ClusterPool is cluster-scoped, so it has no namespace. Its cluster pods
 run in the cluster pods' namespace, which the chart creates,
 `cluster-pool-pods` unless `clusterPods.namespace` names another.
 
-Applied, this pool starts one cluster pod of the base image, which
-becomes warm once its kind cluster is up. A second one starts only when a
+Applied, this pool starts one cluster pod of the base image of
+Kubernetes 1.37, which becomes warm once its kind cluster is up. A second one starts only when a
 claim takes the first, so that one stays warm while the claimed one runs,
 and no third one ever starts while two exist.
 
@@ -130,6 +130,34 @@ be:
             name: my-kind-of-cluster-key
             key: api-key
 ```
+
+### Its Kubernetes version
+
+A pool's kind clusters run the Kubernetes version of its image, and no
+field of the pool names a version. Each base cluster pod image is of one
+version, `base-cluster-pod-kubernetes-1-35`, `-1-36` and `-1-37` as
+[their README](../images/base-cluster-pod/README.md#the-published-images)
+lists, and an image for a kind of cluster is of the version of the base
+image it builds on.
+
+To choose a pool's version, choose its image: a base image of that
+version, or an image for a kind of cluster built on one, as its own
+documentation says. The image's label
+`dev.educates.cluster-pod.kubernetes-version` names its version, which
+an image built on a base image inherits:
+
+```sh
+docker buildx imagetools inspect --format '{{json .Image}}' \
+    ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-37:main \
+  | jq '.["linux/amd64"].config.Labels'
+```
+
+What is otherwise one kind of cluster on two versions is two kinds of
+cluster, each with its image and its pool, and a Workshop gets the
+version of the pool its cluster claim names. A pool whose image changes
+to one of another version gives sessions clusters of that version as
+they start, as
+[any change of image](#changing-the-template) reaches them.
 
 ### Changing the template
 
