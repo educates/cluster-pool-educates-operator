@@ -1,8 +1,9 @@
 // Package e2e is the end-to-end suite: it checks, on a kind cluster running
 // the operator from its chart, what the envtest suite cannot, since envtest
 // runs no kubelet, no network plugin and no garbage collector. A session's
-// pod given a claim's Secret uses its cluster pod's kind cluster and Docker;
-// a pod without the session's label is refused by the cluster pod's
+// pod given a claim's Secret uses its cluster pod's kind cluster and Docker,
+// whose node runs the Kubernetes version the cluster pod image is for; a pod
+// without the session's label is refused by the cluster pod's
 // NetworkPolicy; a claim, its Secret and its cluster pod go with the
 // session's namespace; and the sweep deletes a cluster pod whose claim went
 // without its release.
@@ -14,7 +15,9 @@
 // It is not part of `make test`. `make e2e` creates the kind cluster, loads
 // the images, installs the chart and the two CRDs, and runs it. The suite
 // reads the cluster's kubeconfig from the file E2E_KUBECONFIG names, and no
-// other, and skips when it names none.
+// other, and skips when it names none. E2E_CLUSTER_POD_IMAGE names the base
+// cluster pod image the pool runs, and E2E_KUBERNETES_VERSION the Kubernetes
+// version it is for, as 1.37.
 package e2e
 
 import (
@@ -61,6 +64,10 @@ var (
 	// clusterPodImage is the base cluster pod image, which the pool runs
 	// and the suite's own pods run for its docker, kubectl and nc.
 	clusterPodImage string
+
+	// kubernetesVersion is the Kubernetes version clusterPodImage is for,
+	// its major and minor version alone, as 1.37.
+	kubernetesVersion string
 )
 
 func TestE2E(t *testing.T) {
@@ -76,6 +83,9 @@ var _ = BeforeSuite(func() {
 
 	clusterPodImage = os.Getenv("E2E_CLUSTER_POD_IMAGE")
 	Expect(clusterPodImage).NotTo(BeEmpty(), "E2E_CLUSTER_POD_IMAGE must name the base cluster pod image loaded into the cluster")
+	kubernetesVersion = os.Getenv("E2E_KUBERNETES_VERSION")
+	Expect(kubernetesVersion).To(MatchRegexp(`^[0-9]+\.[0-9]+$`),
+		"E2E_KUBERNETES_VERSION must name the Kubernetes version of the base cluster pod image, as 1.37")
 
 	Expect(clusterpoolv1alpha1.AddToScheme(scheme.Scheme)).To(Succeed())
 

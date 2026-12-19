@@ -143,10 +143,15 @@ vendor-educates-crds: ## Re-pull Educates' WorkshopEnvironment and WorkshopSessi
 # or changes its current context.
 E2E_CLUSTER ?= cluster-pool-e2e
 E2E_KUBECONFIG ?= $(LOCALBIN)/e2e/kubeconfig
+# The Kubernetes version of the base cluster pod image the suite runs, as
+# 1.37, one images/base-cluster-pod/kubernetes-versions.txt lists: by
+# default the newest it lists. The e2e kind cluster, where the operator
+# runs, is kind's default whatever the version.
+E2E_KUBERNETES_VERSION ?= $(lastword $(shell images/base-cluster-pod/kubernetes-versions.sh))
 # The images the suite runs, built for the host's platform and loaded into
 # the kind cluster by kind, never pushed.
 E2E_OPERATOR_IMG ?= cluster-pool/operator:e2e
-E2E_CLUSTER_POD_IMG ?= cluster-pool/base-cluster-pod:e2e
+E2E_CLUSTER_POD_IMG ?= cluster-pool/base-cluster-pod-kubernetes-$(subst .,-,$(E2E_KUBERNETES_VERSION)):e2e
 # 1 keeps the kind cluster once make e2e ends, passed or failed, for a look
 # or for make test-e2e to run the suite again. Otherwise make e2e deletes it.
 E2E_KEEP_CLUSTER ?= 0
@@ -177,9 +182,10 @@ e2e-cluster: ## Create the e2e kind cluster, unless it exists, and write its kub
 	fi
 
 .PHONY: e2e-images
-e2e-images: ## Build the operator and base cluster pod images for the host's platform and load them into the e2e cluster.
+e2e-images: ## Build the operator image and the base cluster pod image of E2E_KUBERNETES_VERSION for the host's platform and load them into the e2e cluster.
+	@[ -n "$(E2E_KUBERNETES_VERSION)" ] || { echo "ERROR: E2E_KUBERNETES_VERSION names no Kubernetes version." >&2; exit 1; }
 	$(MAKE) docker-build IMG="$(E2E_OPERATOR_IMG)"
-	IMAGE="$(E2E_CLUSTER_POD_IMG)" PUSH=0 images/base-cluster-pod/build.sh
+	KUBERNETES_VERSION="$(E2E_KUBERNETES_VERSION)" IMAGE="$(E2E_CLUSTER_POD_IMG)" PUSH=0 images/base-cluster-pod/build.sh
 	kind load docker-image --name "$(E2E_CLUSTER)" "$(E2E_OPERATOR_IMG)" "$(E2E_CLUSTER_POD_IMG)"
 
 .PHONY: e2e-deploy
@@ -214,6 +220,7 @@ e2e-cluster-delete: ## Delete the e2e kind cluster and its kubeconfig.
 .PHONY: test-e2e
 test-e2e: ## Run the end-to-end suite on the e2e cluster, which make e2e stands up.
 	E2E_KUBECONFIG="$(E2E_KUBECONFIG)" E2E_CLUSTER_POD_IMAGE="$(E2E_CLUSTER_POD_IMG)" \
+		E2E_KUBERNETES_VERSION="$(E2E_KUBERNETES_VERSION)" \
 		go test ./test/e2e/... -count=1 -timeout 30m -v -ginkgo.v
 
 ##@ Build
