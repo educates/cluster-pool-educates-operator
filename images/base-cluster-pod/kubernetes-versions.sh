@@ -21,6 +21,7 @@
 set -euo pipefail
 
 file=$(cd "$(dirname "$0")" && pwd)/kubernetes-versions.txt
+version_pattern='^[0-9]+\.[0-9]+$'
 
 die() {
     printf 'ERROR: %s\n' "$*" >&2
@@ -36,7 +37,7 @@ is_patch_of() {
 # The file's lines, as "<version> <node image> <kubectl version>", without
 # its comments and blank lines, each checked.
 lines() {
-    local number=0 line version image kubectl rest name digest seen=' ' version_pattern='^[0-9]+\.[0-9]+$'
+    local number=0 line version image kubectl rest name digest seen=' '
     while IFS= read -r line || [ -n "$line" ]; do
         number=$((number + 1))
         line=${line%%#*}
@@ -74,7 +75,16 @@ case $# in
         printf '%s\n' "$versions"
         ;;
     1)
-        line=$(awk -v version="$1" '$1 == version' <<< "$all")
+        # The version's line, its version compared as text, so that neither
+        # 1.370 nor 01.37 is 1.37.
+        line=
+        if [[ $1 =~ $version_pattern ]]; then
+            while read -r version image kubectl; do
+                if [ "$version" = "$1" ]; then
+                    line="$version $image $kubectl"
+                fi
+            done <<< "$all"
+        fi
         [ -n "$line" ] \
             || die "${file##*/} lists no Kubernetes version $1, only $(paste -sd, - <<< "$versions" | sed 's/,/, /g')."
         read -r version image kubectl <<< "$line"
