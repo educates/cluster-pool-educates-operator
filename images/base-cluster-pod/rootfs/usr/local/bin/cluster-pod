@@ -22,9 +22,11 @@
 # and a Secret mounted at /etc/cluster-pod/certs holding docker-ca.pem,
 # docker-server-cert.pem, docker-server-key.pem, kind-ca.crt and
 # kind-ca.key. Docker's data root is /var/lib/docker, where the pod mounts
-# its emptyDir. CLUSTER_POD_KIND_NODE_IMAGE, CLUSTER_POD_DOCKER_BRIDGE_IP,
-# CLUSTER_POD_DOCKER_ADDRESS_POOL and CLUSTER_POD_DOCKER_MTU change the
-# defaults below.
+# its emptyDir. CLUSTER_POD_KIND_NODE_IMAGE, required too, names the kind
+# node image the cluster is created from: the image sets it to the one it
+# preloads, and a pool may set it over the image's.
+# CLUSTER_POD_DOCKER_BRIDGE_IP, CLUSTER_POD_DOCKER_ADDRESS_POOL and
+# CLUSTER_POD_DOCKER_MTU change the defaults below.
 
 set -euo pipefail
 
@@ -60,6 +62,7 @@ SERVICE_DNS_NAME=${CLUSTER_POD_SERVICE_DNS_NAME:?must be the DNS name of the pod
 CLUSTER_NAME=${CLUSTER_POD_CLUSTER_NAME:?must be the kind cluster name}
 DOCKER_PORT=${CLUSTER_POD_DOCKER_PORT:?must be the Docker port}
 API_SERVER_PORT=${CLUSTER_POD_API_SERVER_PORT:?must be the API server port}
+KIND_NODE_IMAGE=${CLUSTER_POD_KIND_NODE_IMAGE:?must be the kind node image, which the image sets}
 CERTS_DIR=/etc/cluster-pod/certs
 
 # Docker's own networks, away from those the pod must still reach: Docker
@@ -71,8 +74,6 @@ CERTS_DIR=/etc/cluster-pod/certs
 DOCKER_BRIDGE_IP=${CLUSTER_POD_DOCKER_BRIDGE_IP:-10.219.0.1/24}
 DOCKER_ADDRESS_POOL=${CLUSTER_POD_DOCKER_ADDRESS_POOL:-base=10.220.0.0/16,size=24}
 DOCKER_MTU=${CLUSTER_POD_DOCKER_MTU:-1400}
-
-KIND_NODE_IMAGE=${CLUSTER_POD_KIND_NODE_IMAGE:-docker.io/kindest/node:v1.35.0}
 
 LIB_DIR=/usr/local/lib/cluster-pod
 PRELOAD_DIR=/opt/cluster-pod/preload

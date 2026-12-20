@@ -1,0 +1,14 @@
+# The Kubernetes versions a base cluster pod image is built for, one a
+# line: the version, as 1.37; the kind node image the image preloads and
+# creates its kind cluster from, by its tag and its digest; and the version
+# of the kubectl the image carries. kubernetes-versions.sh reads this file
+# for build.sh, the Makefile, the by-hand harness, and the release and
+# end-to-end workflows.
+#
+# The node images are those kind's release notes list for the kind release
+# the Dockerfile installs, pulled by the digest they give. kubectl is a
+# release of the same version as the kind cluster's API server.
+
+1.35 docker.io/kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0 v1.35.12
+1.36 docker.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed v1.36.8
+1.37 docker.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 v1.37.4

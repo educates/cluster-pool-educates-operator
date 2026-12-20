@@ -5,8 +5,8 @@ the pod from its cluster pool's template, and the pool's cluster pod image
 turns what the pod is given into a kind cluster of its kind of cluster.
 This document is what the operator and an image agree on: what the
 operator gives, what the image must do in return, the install hook and the
-ready marker, and how to build an image for a new kind of cluster on the
-base image in this repository.
+ready marker, and how to build an image for a new kind of cluster on one
+of the base images in this repository.
 
 ## What the operator gives
 
@@ -112,24 +112,33 @@ The container's exit code is all the operator needs: with `restartPolicy:
 Never`, the pod ends when its container does, and the operator deletes it
 and makes another. A claim that was waiting for the pod binds
 another; one that was ready is `Failed`, since its session already holds
-credentials for the pod that ended. Beside the exit code, the base image
+credentials for the pod that ended. Beside the exit code, a base image
 writes one line to the container's termination message,
 `/dev/termination-log`, naming the phase that failed, which the pod's
 status shows as `status.containerStatuses[0].state.terminated.message`,
 and the pool's `ClusterPodFailed` event repeats it with the exit code.
 Its log has the detail.
 
-## The base image
+## The base images
 
-The base image, in [`images/base-cluster-pod/`](../images/base-cluster-pod/README.md),
-keeps this contract and installs nothing: given what the operator gives,
-it starts Docker, also on its local socket for the image's own steps,
-creates the kind cluster from a kind node image preloaded in it, runs its
-install hook, which is empty, and writes the ready marker. The end-to-end
-suite runs pools of it, and an image for a kind of cluster builds on it,
-adding what its kind of cluster installs and nothing of the contract.
+The base images, in [`images/base-cluster-pod/`](../images/base-cluster-pod/README.md),
+one for each Kubernetes version its `kubernetes-versions.txt` lists, keep
+this contract and install nothing: given what the operator gives, each
+starts Docker, also on its local socket for the image's own steps,
+creates a kind cluster of its Kubernetes version from that version's kind
+node image, preloaded in it, runs its install hook, which is empty, and
+writes the ready marker. Each carries kubectl of its version, and names
+its version in the label `dev.educates.cluster-pod.kubernetes-version`,
+as `v1.37.0`, which an image built on it inherits. They are published as
+`ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-<major>-<minor>`,
+`base-cluster-pod-kubernetes-1-37` for 1.37, as
+[their README](../images/base-cluster-pod/README.md#the-published-images)
+lists. The end-to-end suite runs pools of each, and an image for a kind
+of cluster builds on the one of the Kubernetes version its kind of
+cluster runs, adding what its kind of cluster installs and nothing of the
+contract.
 
-### Building an image on the base image
+### Building an image on a base image
 
 The images of the kinds of cluster live in the repository
 [`educates/educates-cluster-pod-images`](https://github.com/educates/educates-cluster-pod-images),
@@ -137,19 +146,21 @@ which publishes each at `ghcr.io/educates/educates-cluster-pod-images/<kind>`.
 The kagent image, the first there, is published at
 `ghcr.io/educates/educates-cluster-pod-images/kagent`, `:main`
 until its first release. Each names, in a build argument, the released
-base image it builds on, and a local build can name instead a base image
-pushed to the local cluster's registry on `localhost:5001`, as
+base image it builds on, of the Kubernetes version it runs, and a local
+build can name instead a base image pushed to the local cluster's
+registry on `localhost:5001`, as
 [`images/base-cluster-pod/build.sh`](../images/base-cluster-pod/README.md)
 pushes it.
 
-An image for a kind of cluster starts from the base image and adds three
+An image for a kind of cluster starts from a base image and adds three
 things at most: install hooks, preloaded images and, where its kind of
 cluster needs the cluster created differently, a kind configuration.
 
 ```dockerfile
-# The base image it builds on: a released one, or a local build such as
-# localhost:5001/cluster-pool/base-cluster-pod:latest.
-ARG BASE_IMAGE=ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod:main
+# The base image of the Kubernetes version it runs: a released one, or a
+# local build such as
+# localhost:5001/cluster-pool/base-cluster-pod-kubernetes-1-37:latest.
+ARG BASE_IMAGE=ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-37:main
 
 FROM ${BASE_IMAGE}
 
@@ -184,22 +195,29 @@ of the entrypoint's own, which `kubectl exec` doesn't see.
 
 **Preloaded images.** Before it creates the cluster, the entrypoint loads
 every archive in `/opt/cluster-pod/preload/docker/` into Docker, the base
-image's own kind node image among them. An image that creates its cluster
-from another kind node image preloads it there and names it in
-`CLUSTER_POD_KIND_NODE_IMAGE`. Images the kind cluster's pods run belong
-in the node's containerd rather than Docker's: a hook imports them, as
-with `docker exec --interactive <cluster name>-control-plane ctr
---namespace k8s.io images import -`.
+image's own kind node image among them. An image that wants its kind
+cluster on another Kubernetes version builds on that version's base image
+instead, whose kind node image and kubectl are of that version, rather
+than preloading another version's node image: the base image's own stays
+in every image built on it, which a later layer can't take out, and is
+loaded at every start. An image that creates its cluster from another
+kind node image of its version, such as one it builds with images of its
+own inside, preloads it there and names it in
+`CLUSTER_POD_KIND_NODE_IMAGE`, which its base image sets to its own.
+Images the kind cluster's pods run belong in the node's containerd rather
+than Docker's: a hook imports them, as with `docker exec --interactive
+<cluster name>-control-plane ctr --namespace k8s.io images import -`.
 
 **The kind configuration** is `/usr/local/lib/cluster-pod/kind-config.yaml`,
-a kind `Cluster` of one control plane node in the base image. An image may
-replace it, to configure containerd, feature gates or more nodes. The
-entrypoint then sets over it what this contract fixes: the cluster's
-name, `networking.apiServerAddress` and `networking.apiServerPort`, a
-kubeadm `ClusterConfiguration` patch naming the Service's DNS name,
-`localhost` and `127.0.0.1` in the API server's certificate, which kind
-applies after the image's own patches, and the mounts of the given CA on
-the first node, which must be a control plane.
+a kind `Cluster` of one control plane node in the base images. An image
+may replace it, to configure containerd, feature gates or more nodes; the
+feature gates it sets must be those its base image's Kubernetes version
+knows. The entrypoint then sets over it what this contract fixes: the
+cluster's name, `networking.apiServerAddress` and
+`networking.apiServerPort`, a kubeadm `ClusterConfiguration` patch naming
+the Service's DNS name, `localhost` and `127.0.0.1` in the API server's
+certificate, which kind applies after the image's own patches, and the
+mounts of the given CA on the first node, which must be a control plane.
 
 ### Checking an image by hand
 

@@ -36,7 +36,7 @@ training portal that hosts it, is in
 | `internal/controller/` | The reconcilers and their envtest suite |
 | `internal/pki/` | The CAs and certificates the operator mints for cluster pods |
 | `charts/cluster-pool-educates-operator/` | The Helm chart, the only way to install the operator, with the generated CRDs and RBAC |
-| `images/base-cluster-pod/` | The base cluster pod image, which the end-to-end suite runs and each kind of cluster's image builds on. The images of the kinds of cluster, kagent's among them, live in the repository [`educates/educates-cluster-pod-images`](https://github.com/educates/educates-cluster-pod-images) |
+| `images/base-cluster-pod/` | The base cluster pod images, one for each Kubernetes version its `kubernetes-versions.txt` lists, which the end-to-end suite runs and each kind of cluster's image builds on. The images of the kinds of cluster, kagent's among them, live in the repository [`educates/educates-cluster-pod-images`](https://github.com/educates/educates-cluster-pod-images) |
 | `hack/cluster-pod/` | Scripts that run a cluster pod image as the operator runs one, with certificates they mint, and check an image against the cluster pod image contract |
 | `hack/lab-sessions/` | Scripts that drive a lab's session as a Learner would and time it, which validate the kagent labs on the operator |
 | `test/e2e/` | The end-to-end suite, run on a kind cluster of its own |
@@ -111,6 +111,7 @@ which must exist.
 
 ```sh
 make e2e                   # the end-to-end suite, on a kind cluster of its own
+make e2e E2E_KUBERNETES_VERSION=1.35
 ```
 
 The end-to-end suite checks on a real cluster what envtest cannot: that a
@@ -121,23 +122,31 @@ the API server port; that deleting the namespace that owns a claim removes
 the claim, its Secret and its cluster pod within two minutes, and the pool
 returns to its warm count; and that the sweep deletes the cluster pod of a
 claim deleted with its finalizer stripped. It runs a pool of the base
-cluster pod image, and makes the WorkshopEnvironment, WorkshopSession and
-session namespace Educates would, as the envtest suite does. `make test`
-leaves it out.
+cluster pod image of one Kubernetes version, and checks that the claimed
+kind cluster's node reports that version, from the session's pod, whose
+kubectl is the image's own. It makes the WorkshopEnvironment,
+WorkshopSession and session namespace Educates would, as the envtest
+suite does. `make test` leaves it out.
 
 `make e2e` creates the kind cluster `cluster-pool-e2e`, builds the
-operator image and the base cluster pod image for the host's platform and
-loads them into it with kind, installs Educates' two CRDs and the chart,
-and runs the suite. With the images' layers in Docker's build cache it
-takes about three minutes, two of them the suite's. The cluster's kubeconfig
-is a file of its own, `bin/e2e/kubeconfig`: nothing reads or writes the
+operator image and the base cluster pod image of `E2E_KUBERNETES_VERSION`
+for the host's platform, by default of the newest version
+[`kubernetes-versions.txt`](images/base-cluster-pod/README.md#its-kubernetes-versions)
+lists, loads them into it with kind, installs Educates' two CRDs and the
+chart, and runs the suite. The e2e kind cluster, where the operator runs,
+is created from kind's default node image, whichever version its cluster
+pods run. With the images' layers in Docker's build cache it takes about
+three minutes, two of them the suite's. The cluster's kubeconfig is a
+file of its own, `bin/e2e/kubeconfig`: nothing reads or writes the
 default kubeconfig or changes its current context. kind's own network
 plugin, kindnetd, enforces the NetworkPolicies the suite checks.
 
 `make e2e` deletes the cluster when it ends, unless `E2E_KEEP_CLUSTER=1`
 keeps it, passed or failed. On a kept cluster, `make test-e2e` runs the
 suite again, `make e2e-images e2e-deploy` loads and installs a changed
-operator first, and `make e2e-cluster-delete` deletes the cluster:
+operator first, and `make e2e-cluster-delete` deletes the cluster. The
+suite's pool on a kept cluster keeps the image it was made with, so
+another Kubernetes version needs a cluster of its own:
 
 ```sh
 make e2e E2E_KEEP_CLUSTER=1
@@ -150,8 +159,9 @@ make e2e-cluster-delete
 | --- | --- | --- |
 | `E2E_CLUSTER` | `cluster-pool-e2e` | The kind cluster's name |
 | `E2E_KUBECONFIG` | `bin/e2e/kubeconfig` | The file kind writes the cluster's kubeconfig to, and the suite, `kubectl` and Helm read it from |
+| `E2E_KUBERNETES_VERSION` | The newest version `kubernetes-versions.txt` lists | The Kubernetes version of the base cluster pod image the suite runs and checks, as `1.37`, one the file lists |
 | `E2E_OPERATOR_IMG` | `cluster-pool/operator:e2e` | The operator image built and loaded |
-| `E2E_CLUSTER_POD_IMG` | `cluster-pool/base-cluster-pod:e2e` | The base cluster pod image built and loaded |
+| `E2E_CLUSTER_POD_IMG` | `cluster-pool/base-cluster-pod-kubernetes-<major>-<minor>:e2e`, of `E2E_KUBERNETES_VERSION` | The base cluster pod image built and loaded |
 | `E2E_KEEP_CLUSTER` | `0` | `1` keeps the cluster when `make e2e` ends |
 
 ### The kagent labs
@@ -175,7 +185,11 @@ code, runs the envtest suite and golangci-lint, and lints and renders the
 chart with `make chart-lint`. GitHub Actions run it on every pull request
 and push to `main`, in `.github/workflows/ci.yaml`, and run the
 end-to-end suite, `make e2e`, on `main` and on `v*` tags, in
-`.github/workflows/e2e.yaml`.
+`.github/workflows/e2e.yaml`. That workflow runs it once for each
+Kubernetes version `kubernetes-versions.txt` lists, in parallel, each in
+a job named by its version with a kind cluster of its own, and one
+version's failure doesn't cancel the others', so a run shows every
+version that fails.
 
 `.github/workflows/release.yaml` runs the gate again, then publishes to
 GHCR:
@@ -183,17 +197,22 @@ GHCR:
 | What | Where | Tags |
 | --- | --- | --- |
 | The operator image, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator` | `main` from each push to `main`; a `v*` tag's own and `latest` |
-| The base cluster pod image, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod` | The same as the operator's |
+| The base cluster pod image of Kubernetes 1.35, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-35` | The same as the operator's |
+| The base cluster pod image of Kubernetes 1.36, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-36` | The same as the operator's |
+| The base cluster pod image of Kubernetes 1.37, for amd64 and arm64 | `ghcr.io/educates/cluster-pool-educates-operator/base-cluster-pod-kubernetes-1-37` | The same as the operator's |
 | The chart | `oci://ghcr.io/educates/charts/cluster-pool-educates-operator` | A `v*` tag's version, without its `v` |
 
-A release is a `v*` tag pushed, such as `v0.2.0`: both images are
+A release is a `v*` tag pushed, such as `v0.2.0`: every image is
 published as `v0.2.0` and `latest`, the chart is packaged as version
 `0.2.0` with the appVersion `v0.2.0`, the operator image's tag it runs,
 and a GitHub Release carries the chart. The operator image cross-compiles
-for both architectures. The base cluster pod image is built natively on a
-runner of each architecture, each with its own preload, and the two are
-merged into one manifest list, as its
-[README](images/base-cluster-pod/README.md#the-published-image) says.
+for both architectures. Each base cluster pod image is built natively on
+a runner of each architecture, each with its own preload, and the two are
+merged into one manifest list, which the release checks for both
+architectures and its Kubernetes version label, as the base images'
+[README](images/base-cluster-pod/README.md#the-published-images) says.
+The three replace `base-cluster-pod`, which is no longer published from
+v0.2.0.
 
 ## Install
 

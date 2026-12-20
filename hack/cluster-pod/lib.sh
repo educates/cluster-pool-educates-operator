@@ -13,9 +13,13 @@ TOOLS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 CONTEXT=${CONTEXT:?must name the kube context of the cluster to run cluster pods on}
 
 # The namespace of the cluster pods, labelled privileged for Pod Security,
-# and the image they run.
+# and the image they run, by default the local build of the base cluster pod
+# image of the newest Kubernetes version its versions file lists.
 NAMESPACE=${NAMESPACE:-cluster-pod-check}
-IMAGE=${IMAGE:-localhost:5001/cluster-pool/base-cluster-pod:latest}
+if [ -z "${IMAGE:-}" ]; then
+    image_name=$("$TOOLS_DIR/../../images/base-cluster-pod/kubernetes-versions.sh" newest image_name)
+    IMAGE=localhost:5001/cluster-pool/$image_name:latest
+fi
 
 # What the operator gives every cluster pod: the kind cluster's name and the
 # Docker and API server ports.

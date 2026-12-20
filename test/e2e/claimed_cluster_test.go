@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"fmt"
+	"regexp"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -58,6 +59,11 @@ var _ = Describe("A claimed cluster", Ordered, func() {
 		// session-control-plane, unlike the e2e cluster's own node.
 		Expect(log).To(MatchRegexp(`(?m)^session-control-plane +Ready `))
 		Expect(log).To(MatchRegexp(`(?m)^docker server [0-9]+\.`))
+
+		By("reporting the Kubernetes version the cluster pod image is for, " + kubernetesVersion + ", on the kind cluster's node")
+		// kubectl get nodes ends each line with the node's kubelet version.
+		Expect(log).To(MatchRegexp(`(?m)^session-control-plane +.* v`+regexp.QuoteMeta(kubernetesVersion)+`\.[0-9]+$`),
+			"the kind cluster's node runs Kubernetes %s", kubernetesVersion)
 	})
 
 	It("refuses a pod in the workshop namespace without the session's label, on both ports", func() {

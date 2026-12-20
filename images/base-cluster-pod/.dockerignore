@@ -1,1 +1,5 @@
-preload/*/*.partial
+# BuildKit sends a build only the paths the Dockerfile copies, so of
+# preload/ a build's context holds the archive of the version and platform
+# it builds alone, whatever other archives build.sh has saved. An archive
+# docker save is still writing is kept out all the same.
+preload/*/*/*.partial

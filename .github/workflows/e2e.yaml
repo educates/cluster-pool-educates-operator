@@ -1,4 +1,7 @@
-# The kind end-to-end job.
+# The kind end-to-end suite, once for each Kubernetes version the base
+# images' versions file, images/base-cluster-pod/kubernetes-versions.txt,
+# lists, in parallel, so a version added to the file is tested and one
+# dropped from it is not, with no edit here.
 #
 # Not on pull requests: it builds the operator and base cluster pod images,
 # stands up a kind cluster and runs cluster pods in it, which is minutes
@@ -6,7 +9,8 @@
 # otherwise reach a release.
 #
 # It checks on a real cluster what envtest cannot: a session's pod using its
-# claimed cluster pod's kind cluster and Docker over TLS, the cluster pod's
+# claimed cluster pod's kind cluster and Docker over TLS, that kind
+# cluster's node running the version its image is for, the cluster pod's
 # NetworkPolicy refusing a pod without the session's label, a claim going
 # with its session's namespace, and the sweep.
 name: E2E
@@ -26,8 +30,45 @@ permissions:
   contents: read
 
 jobs:
+  # kubernetes_versions is a JSON list of the Kubernetes versions the base
+  # images' versions file lists, as 1.37, newest last, which the end-to-end
+  # job takes as its matrix.
+  kubernetes-versions:
+    name: Derive the Kubernetes versions
+    runs-on: ubuntu-latest
+    outputs:
+      kubernetes_versions: ${{ steps.vars.outputs.kubernetes_versions }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: vars
+        run: |
+          set -euo pipefail
+          # kubernetes-versions.sh lists the versions, and fails on a versions
+          # file it can't read.
+          helper=images/base-cluster-pod/kubernetes-versions.sh
+          versions="$("${helper}")"
+          kubernetes_versions='[]'
+          while read -r kubernetes_version; do
+            kubernetes_versions="$(jq --compact-output \
+              --arg version "${kubernetes_version}" \
+              '. + [$version]' \
+              <<<"${kubernetes_versions}")"
+          done <<<"${versions}"
+          echo "kubernetes_versions=${kubernetes_versions}" >>"${GITHUB_OUTPUT}"
+
+  # One job for each Kubernetes version, which runs the suite on cluster
+  # pods of that version's base cluster pod image. Each job has a runner and
+  # so a kind cluster of its own, whose state it dumps on failure and which
+  # it deletes at the end. Not fail-fast: one version's failure doesn't
+  # cancel another's run, so a run shows every version that fails.
   kind:
-    name: make e2e
+    name: make e2e of Kubernetes ${{ matrix.kubernetes_version }}
+    needs: kubernetes-versions
+    strategy:
+      fail-fast: false
+      matrix:
+        kubernetes_version: ${{ fromJSON(needs.kubernetes-versions.outputs.kubernetes_versions) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -42,9 +83,11 @@ jobs:
         with:
           version: v4.3.3
 
-      # The base image's build.sh saves its preloaded images with docker save
-      # --platform, which keeps an image's index only with the containerd
-      # image store, the store local work uses.
+      # The base image's build.sh saves one platform of its version's kind
+      # node image, an image of several platforms, with docker save
+      # --platform, which needs the containerd image store, the store local
+      # work uses. The archive holds that platform's manifest alone, not the
+      # node image's index.
       - uses: docker/setup-docker-action@v5
         with:
           daemon-config: |
@@ -63,7 +106,9 @@ jobs:
 
       # The cluster stays when the suite ends, passed or failed, so that the
       # step below can show a failure's state; the last step deletes it.
-      - run: make e2e E2E_KEEP_CLUSTER=1
+      - run: make e2e E2E_KUBERNETES_VERSION="${KUBERNETES_VERSION}" E2E_KEEP_CLUSTER=1
+        env:
+          KUBERNETES_VERSION: ${{ matrix.kubernetes_version }}
 
       # Diagnostics for a failure that will not reproduce locally. Runs only on
       # failure, so a green build stays quiet.
